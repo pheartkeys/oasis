@@ -24,6 +24,7 @@ export const CapabilityBit = {
   OPEN_RING_3: 1 << 6,
   OCCUPANCY_4PLUS: 1 << 7,
   DIRECT_ROUTE: 1 << 8,
+  CURATED_PREFERRED: 1 << 9,
 } as const;
 
 export type SalienceDimensionKey =
@@ -541,7 +542,10 @@ export function compileSaliencePolicy(input: SalienceCompileInput): SaliencePoli
 /**
  * Computes capability bitmask for a single catalog TravelItem.
  */
-export function computeItemCapabilityMask(item: TravelItem): number {
+export function computeItemCapabilityMask(
+  item: TravelItem,
+  curatedPreferredSet?: ReadonlySet<string>,
+): number {
   let mask = CapabilityBit.NONE;
   if ((item.traitPhysics?.stepFreeClearanceIn ?? 34) >= 32) {
     mask |= CapabilityBit.STEP_FREE;
@@ -567,6 +571,9 @@ export function computeItemCapabilityMask(item: TravelItem): number {
   }
   if (item.specs.directFlight || item.vertical === 'private_jet') {
     mask |= CapabilityBit.DIRECT_ROUTE;
+  }
+  if (curatedPreferredSet?.has(item.id)) {
+    mask |= CapabilityBit.CURATED_PREFERRED;
   }
   return mask;
 }

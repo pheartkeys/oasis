@@ -67,7 +67,14 @@ function quickHash32(str: string | undefined): number {
   return h >>> 0;
 }
 
-export function buildColumnarCatalog(items: readonly TravelItem[]): ColumnarCatalog {
+export function buildColumnarCatalog(
+  items: readonly TravelItem[],
+  curatedPreferredIds?: readonly string[],
+): ColumnarCatalog {
+  const curatedSet =
+    curatedPreferredIds && curatedPreferredIds.length > 0
+      ? new Set(curatedPreferredIds)
+      : undefined;
   const n = items.length;
   const ids = new Array<string>(n);
   const verticalIndex = new Uint8Array(n);
@@ -112,7 +119,7 @@ export function buildColumnarCatalog(items: readonly TravelItem[]): ColumnarCata
     basePriority[i] = it.basePriority;
     maxGuests[i] = Math.min(255, Math.max(1, it.specs.maxGuests));
 
-    const mask = computeItemCapabilityMask(it);
+    const mask = computeItemCapabilityMask(it, curatedSet);
     capabilityMask[i] = mask;
 
     // Connection fragility: non-direct long-haul & non-refundable legs carry higher disruption risk
@@ -188,6 +195,7 @@ export interface CascadeEvalOptions {
   votesByItem?: Record<string, { upvotes: string[]; vetoes: string[] }>;
   participantCount?: number;
   fairnessBoostByItemId?: Record<string, number>;
+  agencySalienceBoost?: number;
 }
 
 const DIM_KEYS: readonly string[] = [
@@ -414,6 +422,13 @@ export function evaluateRelationalCascade(
     }
     if (fairnessBoosts && fairnessBoosts[id]) {
       rawScore *= 1 + fairnessBoosts[id];
+    }
+    if (
+      options.agencySalienceBoost &&
+      options.agencySalienceBoost > 1 &&
+      (mask & CapabilityBit.CURATED_PREFERRED) !== 0
+    ) {
+      rawScore *= options.agencySalienceBoost;
     }
 
     rawScore *= vetoPenalty;

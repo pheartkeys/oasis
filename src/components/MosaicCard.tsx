@@ -32,6 +32,10 @@ import {
 import { VERTICAL_LABELS } from '../data/catalog';
 import type { SalienceDimensionKey, SaliencePolicyVector } from '../intelligence/salienceCompiler';
 import { allocateCardWidgets } from '../intelligence/widgetKnapsack';
+import {
+  deriveAdvisorFinancials,
+  formatAttributionChipForAudience,
+} from '../services/advisorPartition';
 import { bookingGateway } from '../services/bookingGateway';
 import { generateDeterministicQrMatrix } from '../services/onTripEngine';
 import {
@@ -66,6 +70,8 @@ interface MosaicCardProps {
   atGridCap?: boolean;
   saliencePolicy?: SaliencePolicyVector;
   hasActivePoll?: boolean;
+  advisorBackstageAllowed?: boolean;
+  isCuratedPreferred?: boolean;
   onCardClick: (item: TravelItem, rect: LayoutRect) => void;
   onQuickPin: (item: TravelItem) => void;
   onToggleWatchlist: (itemId: string) => void;
@@ -253,6 +259,8 @@ export const MosaicCard = React.memo(function MosaicCard({
   atGridCap = false,
   saliencePolicy,
   hasActivePoll = false,
+  advisorBackstageAllowed = false,
+  isCuratedPreferred = false,
   onCardClick,
   onQuickPin,
   onToggleWatchlist,
@@ -444,9 +452,24 @@ export const MosaicCard = React.memo(function MosaicCard({
                   {item.specs.onTripStatus}
                 </span>
               )}
-              {viewMode === 'advisor_pro' && (
-                <span className="rounded-full bg-violet-500/85 px-2 py-0.5 text-[10px] font-semibold text-white">
-                  {item.specs.commissionPct}% Comm
+              {viewMode === 'advisor_pro' && advisorBackstageAllowed && (
+                <span
+                  data-testid="advisor-backstage-badge"
+                  className="rounded-full bg-violet-500/90 px-2 py-0.5 text-[10px] font-semibold text-white"
+                >
+                  {(() => {
+                    const fin = deriveAdvisorFinancials(item);
+                    const commAmt = Math.round((fin.grossClientRate * fin.commissionPercent) / 100);
+                    return `${fin.commissionPercent}% Comm · +$${commAmt} · ${fin.gdsBookingClass}`;
+                  })()}
+                </span>
+              )}
+              {viewMode === 'advisor_pro' && !advisorBackstageAllowed && (
+                <span
+                  data-testid="client-frontstage-perk-badge"
+                  className="rounded-full bg-emerald-500/85 px-2 py-0.5 text-[10px] font-semibold text-black"
+                >
+                  {deriveAdvisorFinancials(item).clientConsortiumPerks[1] ?? 'VIP Consortium Perks'}
                 </span>
               )}
             </div>
@@ -558,7 +581,17 @@ export const MosaicCard = React.memo(function MosaicCard({
                     weightShare: 0.5,
                   },
                 ]
-            ).map((chip) => (
+            ).map((rawChip) => {
+              const chip =
+                viewMode === 'advisor_pro'
+                  ? formatAttributionChipForAudience(
+                      rawChip,
+                      advisorBackstageAllowed,
+                      isCuratedPreferred,
+                      item,
+                    )
+                  : rawChip;
+              return (
               <span
                 key={chip.key}
                 data-testid={`attr-chip-${chip.dimension}`}
@@ -589,7 +622,8 @@ export const MosaicCard = React.memo(function MosaicCard({
                   </span>
                 )}
               </span>
-            ))}
+              );
+            })}
           </div>
         )}
 

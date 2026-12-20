@@ -417,6 +417,8 @@ export interface TreemapWorkerRequest {
   saliencePolicy?: SaliencePolicyVector;
   viewMode?: ViewMode;
   onTripUrgencyByItemId?: Record<string, number>;
+  curatedLibraryIds?: string[];
+  agencySalienceBoost?: number;
   tileWidth?: number;
   tileHeight?: number;
   gutter?: number;

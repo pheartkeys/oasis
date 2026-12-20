@@ -93,6 +93,11 @@ export function SpatialHud() {
   const nowLockedMode = useOasisStore((s) => s.nowLockedMode);
   const offlineMode = useOasisStore((s) => s.offlineMode);
   const activeDisruption = useOasisStore((s) => s.activeDisruption);
+  const advisorBackstageEnabled = useOasisStore((s) => s.advisorBackstageEnabled);
+  const agencyBranding = useOasisStore((s) => s.agencyBranding);
+  const setAdvisorBackstageEnabled = useOasisStore((s) => s.setAdvisorBackstageEnabled);
+  const setAdvisorWorkspaceOpen = useOasisStore((s) => s.setAdvisorWorkspaceOpen);
+  const setAdvisorLedgerOpen = useOasisStore((s) => s.setAdvisorLedgerOpen);
   const setOnTripNowMinute = useOasisStore((s) => s.setOnTripNowMinute);
   const setVectorMapMode = useOasisStore((s) => s.setVectorMapMode);
   const setNowLockedMode = useOasisStore((s) => s.setNowLockedMode);
@@ -719,6 +724,46 @@ export function SpatialHud() {
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Phase 4C Advisor Pro Enclave Toggle, White-Label Frontstage Banner & Agency Tools */}
+            {viewMode === 'advisor_pro' && (
+              <div
+                data-testid="advisor-pro-hud-bar"
+                className="pointer-events-auto oasis-glass flex flex-wrap items-center gap-1.5 rounded-full border border-violet-400/50 px-3 py-1 text-[10.5px]"
+              >
+                <span className="font-semibold text-violet-200 whitespace-nowrap">
+                  {agencyBranding.agencyName}
+                </span>
+                <button
+                  type="button"
+                  data-testid="hud-toggle-backstage-btn"
+                  onClick={() => setAdvisorBackstageEnabled(!advisorBackstageEnabled)}
+                  className={`rounded-full px-2.5 py-0.5 font-bold transition cursor-pointer ${
+                    advisorBackstageEnabled
+                      ? 'bg-violet-500 text-white'
+                      : 'bg-emerald-400 text-black'
+                  }`}
+                >
+                  {advisorBackstageEnabled ? 'Backstage HUD: ON' : 'Client Frontstage'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-advisor-workspace-btn"
+                  onClick={() => setAdvisorWorkspaceOpen(true)}
+                  className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 text-zinc-100 font-medium cursor-pointer"
+                >
+                  Closing Room &amp; GDS
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-advisor-ledger-btn"
+                  onClick={() => setAdvisorLedgerOpen(true)}
+                  className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 text-zinc-100 font-medium cursor-pointer"
+                >
+                  Commission Ledger
+                </button>
               </div>
             )}
           </div>

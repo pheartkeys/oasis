@@ -36,6 +36,8 @@ export function useTreemapWorker() {
   const salienceChangeSource = useOasisStore((s) => s.salienceChangeSource);
   const viewMode = useOasisStore((s) => s.viewMode);
   const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
+  const curatedLibraryIds = useOasisStore((s) => s.curatedLibraryIds);
+  const agencySalienceBoost = useOasisStore((s) => s.agencySalienceBoost);
   const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
@@ -173,6 +175,8 @@ export function useTreemapWorker() {
       saliencePolicy: compiledSalience,
       viewMode,
       onTripUrgencyByItemId,
+      curatedLibraryIds: viewMode === 'advisor_pro' ? curatedLibraryIds : undefined,
+      agencySalienceBoost: viewMode === 'advisor_pro' ? agencySalienceBoost : undefined,
     };
 
     // Attention Governor Reflow Damper: debounce background vote/implicit EMA re-layouts (1600ms)
@@ -224,6 +228,8 @@ export function useTreemapWorker() {
     userWeightNudges,
     viewMode,
     onTripNowMinute,
+    curatedLibraryIds,
+    agencySalienceBoost,
     voteRevision,
     votesByItem,
     xAxis,

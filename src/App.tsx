@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { A11yMirror } from './components/A11yMirror';
+import { AdvisorLedgerModal } from './components/AdvisorLedgerModal';
+import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
 import { CommandPill } from './components/CommandPill';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
@@ -60,6 +62,8 @@ export function App() {
         onAddSplitBlock={addSplitBlock}
       />
       <ConciergeCommsDrawer />
+      <AdvisorWorkspaceDrawer />
+      <AdvisorLedgerModal />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

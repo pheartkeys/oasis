@@ -14,6 +14,7 @@ import {
   type LodStage,
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
+import { canViewAdvisorBackstage } from '../services/advisorPartition';
 import { buildOnTripTimeline } from '../services/onTripEngine';
 import {
   OffscreenCollaboratorRadarPips,
@@ -84,6 +85,8 @@ export function SpatialCanvas() {
   const offlineMode = useOasisStore((s) => s.offlineMode);
   const pendingOfflineQueueCount = useOasisStore((s) => s.pendingOfflineQueueCount);
   const activeDisruption = useOasisStore((s) => s.activeDisruption);
+  const advisorBackstageEnabled = useOasisStore((s) => s.advisorBackstageEnabled);
+  const curatedLibraryIds = useOasisStore((s) => s.curatedLibraryIds);
   const audibleDrawerOpen = useOasisStore((s) => s.audibleDrawerOpen);
   const appliedAudibleId = useOasisStore((s) => s.appliedAudibleId);
   const onTripTimeShifts = useOasisStore((s) => s.onTripTimeShifts);
@@ -114,6 +117,7 @@ export function SpatialCanvas() {
   const pollsByItem = useMultiplayerStore((s) => s.pollsByItem);
   const splitBlocks = useMultiplayerStore((s) => s.splitBlocks);
   const localUser = useMultiplayerStore((s) => s.localUser);
+  const localRole = useMultiplayerStore((s) => s.localRole);
   const castVote = useMultiplayerStore((s) => s.castVote);
   const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
 
@@ -193,6 +197,8 @@ export function SpatialCanvas() {
   const pinnedIds = useMemo(() => new Set(tripDock.map((s) => s.itemId)), [tripDock]);
   const watchlistSet = useMemo(() => new Set(watchlistIds), [watchlistIds]);
   const compareTraySet = useMemo(() => new Set(compareTrayIds), [compareTrayIds]);
+  const curatedSet = useMemo(() => new Set(curatedLibraryIds), [curatedLibraryIds]);
+  const advisorBackstageAllowed = canViewAdvisorBackstage(localRole, advisorBackstageEnabled);
 
   // Hybrid GPU Gesture Scale: pan runs at scale(1) with native crisp Retina typography;
   // active wheel/pinch frames composite at scale(camera.scale / committedScale) on the GPU.
@@ -1378,6 +1384,8 @@ export function SpatialCanvas() {
                   atGridCap={atGridCap}
                   saliencePolicy={saliencePolicy}
                   hasActivePoll={(pollsByItem[rect.id]?.length ?? 0) > 0}
+                  advisorBackstageAllowed={advisorBackstageAllowed}
+                  isCuratedPreferred={curatedSet.has(rect.id)}
                   onCardClick={handleCardClick}
                   onQuickPin={handleQuickPin}
                   onToggleWatchlist={toggleWatchlist}

@@ -401,10 +401,11 @@ export function buildSpatialTreemapLayout(
   const participantCount = req.participantCount ?? 1;
 
   // Speed 2 Columnar SoA Cascade (reusing worker-cached typed arrays when catalog is unchanged)
+  const hasCurated = Boolean(req.curatedLibraryIds && req.curatedLibraryIds.length > 0);
   const columnar =
-    cachedColumnar && cachedColumnar.count === req.items.length
+    cachedColumnar && cachedColumnar.count === req.items.length && !hasCurated
       ? cachedColumnar
-      : buildColumnarCatalog(req.items);
+      : buildColumnarCatalog(req.items, req.curatedLibraryIds);
 
   const policy =
     req.saliencePolicy ??
@@ -425,6 +426,7 @@ export function buildSpatialTreemapLayout(
     consensusViewMode,
     votesByItem,
     participantCount,
+    agencySalienceBoost: req.viewMode === 'advisor_pro' ? req.agencySalienceBoost : undefined,
   });
 
   // Evaluate filter matches + Stage 1 bitwise feasibility

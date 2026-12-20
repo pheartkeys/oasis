@@ -25,6 +25,10 @@ import {
   computeGroupConsensusWeight,
   deriveMemberScoresFromVotes,
 } from '../multiplayer/consensusLayout';
+import {
+  canViewAdvisorBackstage,
+  deriveAdvisorFinancials,
+} from '../services/advisorPartition';
 import { bookingGateway } from '../services/bookingGateway';
 import { computeMultiOriginConvergence } from '../services/convergenceAndEquity';
 import {
@@ -58,12 +62,16 @@ export function CompareWorkbenchOverlay({
   const items = useOasisStore((s) => s.items);
   const layout = useOasisStore((s) => s.layout);
   const tripDna = useOasisStore((s) => s.tripDna);
+  const viewMode = useOasisStore((s) => s.viewMode);
+  const advisorBackstageEnabled = useOasisStore((s) => s.advisorBackstageEnabled);
   const swapCompareItem = useOasisStore((s) => s.swapCompareItem);
   const pinToTrip = useOasisStore((s) => s.pinToTrip);
   const pushNotification = useOasisStore((s) => s.pushNotification);
 
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
+  const localRole = useMultiplayerStore((s) => s.localRole);
+  const showBackstage = viewMode === 'advisor_pro' && canViewAdvisorBackstage(localRole, advisorBackstageEnabled);
   const travelerOrigins = useMultiplayerStore((s) => s.travelerOrigins);
   const createPoll = useMultiplayerStore((s) => s.createPoll);
 
@@ -474,6 +482,33 @@ export function CompareWorkbenchOverlay({
                         -${perkSavings.toLocaleString()}
                       </span>
                     </div>
+
+                    {showBackstage && (
+                      <div
+                        data-testid="compare-backstage-economics"
+                        className="rounded-lg bg-violet-500/15 border border-violet-400/40 p-2 text-[10px] text-violet-100 space-y-0.5"
+                      >
+                        {(() => {
+                          const fin = deriveAdvisorFinancials(item);
+                          return (
+                            <>
+                              <div className="flex justify-between font-semibold">
+                                <span>{fin.consortiumProgram}</span>
+                                <span className="font-mono-tabular text-violet-200">
+                                  {fin.commissionPercent}% Comm · {fin.gdsBookingClass}
+                                </span>
+                              </div>
+                              <div className="flex justify-between text-zinc-300">
+                                <span>Net ${fin.netRate.toLocaleString()} / Client ${fin.grossClientRate.toLocaleString()}</span>
+                                <span className="font-mono-tabular text-emerald-300">
+                                  +${Math.round((fin.grossClientRate * fin.commissionPercent) / 100)}
+                                </span>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
 
                     {arbitrage && arbitrage.length > 0 && (
                       <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2 space-y-1 text-[10px]">

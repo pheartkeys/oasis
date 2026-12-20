@@ -13,10 +13,18 @@ import {
   type SaliencePolicyVector,
 } from '../intelligence/salienceCompiler';
 import {
+  DEFAULT_WHITE_LABEL_BRANDING,
+  type WhiteLabelBranding,
+} from '../services/advisorPartition';
+import {
   evaluateDisruptionAndSynthesizeAudibles,
   type ActiveDisruptionPlan,
   type DisruptionKind,
 } from '../services/audibleEngine';
+import {
+  clampAgencySalienceBoost,
+  DEFAULT_CURATED_PREFERRED_IDS,
+} from '../services/curatedLibrary';
 import { offlineVault } from '../services/offlineVault';
 import { buildOnTripTimeline } from '../services/onTripEngine';
 import { useConciergeStore } from './conciergeStore';
@@ -92,6 +100,12 @@ interface OasisStoreState {
   audibleDrawerOpen: boolean;
   appliedAudibleId: string | null;
   onTripTimeShifts: Record<string, number>;
+  advisorBackstageEnabled: boolean;
+  agencyBranding: WhiteLabelBranding;
+  curatedLibraryIds: string[];
+  agencySalienceBoost: number;
+  advisorWorkspaceOpen: boolean;
+  advisorLedgerOpen: boolean;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -158,6 +172,12 @@ interface OasisStoreState {
   ) => { ok: boolean; status: 'applied' | 'tier3_blocked' | 'not_found'; gateId?: string };
   setAudibleDrawerOpen: (open: boolean) => void;
   clearDisruption: () => void;
+  setAdvisorBackstageEnabled: (enabled: boolean) => void;
+  setAgencyBranding: (partial: Partial<WhiteLabelBranding>) => void;
+  toggleCuratedLibraryItem: (itemId: string) => void;
+  setAgencySalienceBoost: (boost: number) => void;
+  setAdvisorWorkspaceOpen: (open: boolean) => void;
+  setAdvisorLedgerOpen: (open: boolean) => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -325,6 +345,12 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   audibleDrawerOpen: false,
   appliedAudibleId: null,
   onTripTimeShifts: {},
+  advisorBackstageEnabled: true,
+  agencyBranding: DEFAULT_WHITE_LABEL_BRANDING,
+  curatedLibraryIds: [...DEFAULT_CURATED_PREFERRED_IDS],
+  agencySalienceBoost: 1.35,
+  advisorWorkspaceOpen: false,
+  advisorLedgerOpen: false,
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -727,6 +753,25 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
       }),
     });
   },
+
+  setAdvisorBackstageEnabled: (advisorBackstageEnabled) => set({ advisorBackstageEnabled }),
+
+  setAgencyBranding: (partial) =>
+    set((s) => ({ agencyBranding: { ...s.agencyBranding, ...partial } })),
+
+  toggleCuratedLibraryItem: (itemId) =>
+    set((s) => ({
+      curatedLibraryIds: s.curatedLibraryIds.includes(itemId)
+        ? s.curatedLibraryIds.filter((id) => id !== itemId)
+        : [...s.curatedLibraryIds, itemId],
+    })),
+
+  setAgencySalienceBoost: (boost) =>
+    set({ agencySalienceBoost: clampAgencySalienceBoost(boost) }),
+
+  setAdvisorWorkspaceOpen: (advisorWorkspaceOpen) => set({ advisorWorkspaceOpen }),
+
+  setAdvisorLedgerOpen: (advisorLedgerOpen) => set({ advisorLedgerOpen }),
 
   requestCameraGlide: (glide) =>
     set({
