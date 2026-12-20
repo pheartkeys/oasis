@@ -161,3 +161,156 @@ export async function executeAtomicMultiSegmentIssue(params: {
     paymentToken: params.paymentToken.token,
   };
 }
+
+// ---- PHASE 3C: GROUP SPLIT-PAY CHECKOUT HOLDS ----
+
+export type SplitPayMode =
+  | 'equal'
+  | 'bedroom_equity'
+  | 'custom_percentage'
+  | 'asymmetric_item_sponsor';
+
+export interface TravelerSplitShare {
+  userId: string;
+  name: string;
+  percentage: number;
+  amountUsd: number;
+  passportReady: boolean;
+  loyaltyLinked: boolean;
+  shareToken?: string; // tok_oasis_share_*
+  authorized: boolean;
+}
+
+export interface GroupSplitPaySession {
+  sessionId: string;
+  mode: SplitPayMode;
+  totalAmountUsd: number;
+  holds: RevalidatedSegmentHold[];
+  holdExpiresAt: number;
+  shares: TravelerSplitShare[];
+  status: 'collecting_shares' | 'issued' | 'expired_released';
+}
+
+export function createGroupSplitPaySession(params: {
+  holds: RevalidatedSegmentHold[];
+  participants: Array<{
+    userId: string;
+    name: string;
+    passportReady?: boolean;
+    loyaltyLinked?: boolean;
+    weight?: number; // used for bedroom_equity or custom_percentage
+    isSponsor?: boolean;
+  }>;
+  mode: SplitPayMode;
+  nowMs?: number;
+  holdDurationSec?: number;
+}): GroupSplitPaySession {
+  const now = params.nowMs ?? Date.now();
+  const totalAmountUsd = params.holds.reduce((sum, h) => sum + h.verifiedEffectiveCost, 0);
+  const participants = params.participants;
+  const count = Math.max(1, participants.length);
+
+  let weights: number[];
+  if (params.mode === 'asymmetric_item_sponsor') {
+    const sponsorIdx = participants.findIndex((p) => p.isSponsor);
+    weights = participants.map((_, idx) =>
+      sponsorIdx >= 0 ? (idx === sponsorIdx ? 70 : 30 / Math.max(1, count - 1)) : 100 / count,
+    );
+  } else if (params.mode === 'bedroom_equity' || params.mode === 'custom_percentage') {
+    weights = participants.map((p) => Math.max(0.01, p.weight ?? 1));
+  } else {
+    weights = participants.map(() => 1);
+  }
+
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  let running = 0;
+
+  const shares: TravelerSplitShare[] = participants.map((p, idx) => {
+    const isLast = idx === participants.length - 1;
+    const pct = Number(((weights[idx] / weightSum) * 100).toFixed(1));
+    const amountUsd = isLast
+      ? Math.max(0, totalAmountUsd - running)
+      : Math.round((totalAmountUsd * weights[idx]) / weightSum);
+    running += amountUsd;
+
+    return {
+      userId: p.userId,
+      name: p.name,
+      percentage: pct,
+      amountUsd,
+      passportReady: p.passportReady ?? true,
+      loyaltyLinked: p.loyaltyLinked ?? true,
+      authorized: false,
+    };
+  });
+
+  return {
+    sessionId: `split-sess-${now}`,
+    mode: params.mode,
+    totalAmountUsd,
+    holds: params.holds,
+    holdExpiresAt: now + (params.holdDurationSec ?? 900) * 1000,
+    shares,
+    status: 'collecting_shares',
+  };
+}
+
+export function authorizeTravelerSplitShare(
+  session: GroupSplitPaySession,
+  userId: string,
+  cardLast4 = '4242',
+): GroupSplitPaySession {
+  const rand = Math.random().toString(16).slice(2, 10).padEnd(8, 'b');
+  return {
+    ...session,
+    shares: session.shares.map((s) =>
+      s.userId === userId
+        ? {
+            ...s,
+            authorized: true,
+            shareToken: `tok_oasis_share_${rand}_${cardLast4}`,
+          }
+        : s,
+    ),
+  };
+}
+
+/**
+ * Issues multi-traveler split-pay holds atomically ONLY when every required traveler share
+ * is authorized before `holdExpiresAt`. Otherwise releases all holds cleanly ($0 captured).
+ */
+export function finalizeGroupSplitPaySession(
+  session: GroupSplitPaySession,
+  nowMs = Date.now(),
+): {
+  ok: boolean;
+  session: GroupSplitPaySession;
+  pnrs: string[];
+  reason?: string;
+} {
+  if (nowMs > session.holdExpiresAt) {
+    return {
+      ok: false,
+      session: { ...session, status: 'expired_released' },
+      pnrs: [],
+      reason: 'Split-pay hold timer expired before all shares cleared — all holds released ($0 captured).',
+    };
+  }
+
+  const pending = session.shares.filter((s) => !s.authorized || !s.shareToken);
+  if (pending.length > 0) {
+    return {
+      ok: false,
+      session,
+      pnrs: [],
+      reason: `Waiting for payment authorization from: ${pending.map((p) => p.name).join(', ')}`,
+    };
+  }
+
+  const pnrs = session.holds.map((_, idx) => `OAS-GRP-${6100 + idx * 29}`);
+  return {
+    ok: true,
+    session: { ...session, status: 'issued' },
+    pnrs,
+  };
+}

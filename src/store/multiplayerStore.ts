@@ -8,6 +8,12 @@ import {
   type PeerPresence,
   type RoomParticipant,
 } from '../multiplayer/roomSync';
+import type { TravelerOrigin } from '../services/convergenceAndEquity';
+import type {
+  PrivateConstraintSubmission,
+  SplitAndRejoinBlock,
+  SurpriseMaskRule,
+} from '../services/groupMediator';
 import { useOasisStore } from './oasisStore';
 
 const LOCAL_USER: RoomParticipant = {
@@ -38,6 +44,11 @@ interface MultiplayerStoreState {
   followingPeerId: string | null;
   simulateCoPlanners: boolean;
   multiplayerDrawerOpen: boolean;
+  mediatorOpen: boolean;
+  privateSubmissions: PrivateConstraintSubmission[];
+  surpriseMasks: SurpriseMaskRule[];
+  travelerOrigins: TravelerOrigin[];
+  splitBlocks: SplitAndRejoinBlock[];
   peers: PeerPresence[];
   participants: Record<string, RoomParticipant>;
   votesByItem: Record<string, ItemVoteRecord>;
@@ -51,6 +62,11 @@ interface MultiplayerStoreState {
   setConsensusViewMode: (mode: 'group' | 'my') => void;
   setFollowingPeerId: (peerId: string | null) => void;
   setMultiplayerDrawerOpen: (open: boolean) => void;
+  setMediatorOpen: (open: boolean) => void;
+  addPrivateSubmission: (sub: PrivateConstraintSubmission) => void;
+  addSurpriseMask: (mask: SurpriseMaskRule) => void;
+  setTravelerOrigins: (origins: TravelerOrigin[]) => void;
+  addSplitBlock: (block: SplitAndRejoinBlock) => void;
   toggleSimulateCoPlanners: (force?: boolean) => void;
   castVote: (itemId: string, voteType: 'upvote' | 'veto' | 'clear') => { ok: boolean; reason?: string };
   addComment: (itemId: string, text: string) => { ok: boolean; reason?: string };
@@ -67,6 +83,15 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   followingPeerId: null,
   simulateCoPlanners: false,
   multiplayerDrawerOpen: false,
+  mediatorOpen: false,
+  privateSubmissions: [],
+  surpriseMasks: [],
+  travelerOrigins: [
+    { userId: 'user-local', name: 'You', originAirport: 'JFK' },
+    { userId: 'peer-sarah', name: 'Sarah', originAirport: 'ORD' },
+    { userId: 'peer-marcus', name: 'Marcus', originAirport: 'AUS' },
+  ],
+  splitBlocks: [],
   peers: [],
   participants: { [LOCAL_USER.userId]: LOCAL_USER },
   votesByItem: {},
@@ -150,6 +175,12 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
   setFollowingPeerId: (followingPeerId) => set({ followingPeerId }),
 
   setMultiplayerDrawerOpen: (multiplayerDrawerOpen) => set({ multiplayerDrawerOpen }),
+  setMediatorOpen: (mediatorOpen) => set({ mediatorOpen }),
+  addPrivateSubmission: (sub) =>
+    set((s) => ({ privateSubmissions: [...s.privateSubmissions, sub] })),
+  addSurpriseMask: (mask) => set((s) => ({ surpriseMasks: [...s.surpriseMasks, mask] })),
+  setTravelerOrigins: (travelerOrigins) => set({ travelerOrigins }),
+  addSplitBlock: (block) => set((s) => ({ splitBlocks: [...s.splitBlocks, block] })),
 
   toggleSimulateCoPlanners: (force) => {
     const next = typeof force === 'boolean' ? force : !get().simulateCoPlanners;

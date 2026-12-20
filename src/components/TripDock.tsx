@@ -15,13 +15,19 @@ import {
 } from 'lucide-react';
 import { VERTICAL_LABELS } from '../data/catalog';
 import {
+  authorizeTravelerSplitShare,
+  createGroupSplitPaySession,
   executeAtomicMultiSegmentIssue,
+  finalizeGroupSplitPaySession,
   revalidateAndHoldSegments,
   tokenizePaymentIsolated,
   type AtomicIssueResult,
+  type GroupSplitPaySession,
   type PciPaymentToken,
   type RevalidatedSegmentHold,
+  type SplitPayMode,
 } from '../services/orderOrchestrator';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 
 export function TripDock() {
@@ -46,6 +52,12 @@ export function TripDock() {
   const [humanConfirmed, setHumanConfirmed] = useState(false);
   const [simulatePartialFailure, setSimulatePartialFailure] = useState(false);
   const [issueResult, setIssueResult] = useState<AtomicIssueResult | null>(null);
+  const [splitPayEnabled, setSplitPayEnabled] = useState(false);
+  const [splitPayMode, setSplitPayMode] = useState<SplitPayMode>('bedroom_equity');
+  const [splitSession, setSplitSession] = useState<GroupSplitPaySession | null>(null);
+
+  const splitBlocks = useMultiplayerStore((s) => s.splitBlocks);
+  const travelerOrigins = useMultiplayerStore((s) => s.travelerOrigins);
 
   const rawTotal = tripDock.reduce((acc, s) => acc + s.price, 0);
   const effectiveTotal = tripDock.reduce((acc, s) => acc + s.effectiveCost, 0);
@@ -61,6 +73,18 @@ export function TripDock() {
     const t = window.setTimeout(() => {
       void revalidateAndHoldSegments(tripDock).then((res) => {
         setHolds(res);
+        setSplitSession(
+          createGroupSplitPaySession({
+            holds: res,
+            mode: splitPayMode,
+            participants: travelerOrigins.map((o, idx) => ({
+              userId: o.userId,
+              name: o.name,
+              weight: idx === 0 ? 1.35 : idx === 1 ? 1.0 : 0.7,
+              isSponsor: idx === 0,
+            })),
+          }),
+        );
         setPaymentToken(
           tokenizePaymentIsolated({
             cardNumber: '4242424242424242',
@@ -149,6 +173,18 @@ export function TripDock() {
 
             {/* Segment List */}
             <div className="oasis-scroll flex-1 overflow-y-auto p-3 space-y-2">
+              {splitBlocks.length > 0 && (
+                <div className="rounded-xl bg-amber-400/10 border border-amber-400/30 p-2.5 text-[10.5px] space-y-1">
+                  <div className="font-semibold text-amber-200">
+                    Split-and-Rejoin · {splitBlocks[splitBlocks.length - 1].timeWindow}
+                  </div>
+                  <div className="text-zinc-300">
+                    Rejoin {splitBlocks[splitBlocks.length - 1].rejoinAnchor.time} at{' '}
+                    {splitBlocks[splitBlocks.length - 1].rejoinAnchor.venue}
+                  </div>
+                </div>
+              )}
+
               {tripDock.length === 0 ? (
                 <div className="rounded-xl bg-white/[0.03] border border-dashed border-white/15 p-5 text-center space-y-1.5">
                   <Sparkles className="mx-auto h-5 w-5 text-amber-300/70" />
@@ -439,6 +475,108 @@ export function TripDock() {
                     compensation voiding on partial failure.
                   </span>
                 </label>
+
+                <label className="flex items-center gap-2 text-[10.5px] text-zinc-400 cursor-pointer pt-1 border-t border-white/10">
+                  <input
+                    type="checkbox"
+                    checked={splitPayEnabled}
+                    onChange={(e) => setSplitPayEnabled(e.target.checked)}
+                    className="accent-sky-400"
+                  />
+                  <span>Group Split-Pay Holds (per-traveler tok_oasis_share_* authorization)</span>
+                </label>
+
+                {splitPayEnabled && splitSession && (
+                  <div className="rounded-xl bg-black/50 border border-sky-400/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-sky-200">
+                        Split-Pay Mode
+                      </span>
+                      <select
+                        aria-label="Group split pay mode"
+                        value={splitPayMode}
+                        onChange={(e) => {
+                          const mode = e.target.value as SplitPayMode;
+                          setSplitPayMode(mode);
+                          setSplitSession(
+                            createGroupSplitPaySession({
+                              holds,
+                              mode,
+                              participants: travelerOrigins.map((o, idx) => ({
+                                userId: o.userId,
+                                name: o.name,
+                                weight: idx === 0 ? 1.35 : idx === 1 ? 1.0 : 0.7,
+                                isSponsor: idx === 0,
+                              })),
+                            }),
+                          );
+                        }}
+                        className="rounded bg-zinc-900 border border-white/15 px-2 py-0.5 text-[10.5px] text-white"
+                      >
+                        <option value="bedroom_equity">Bedroom Equity (1.35× / 1.0× / 0.7×)</option>
+                        <option value="equal">Equal Split</option>
+                        <option value="asymmetric_item_sponsor">Asymmetric Family Sponsor (70/30)</option>
+                        <option value="custom_percentage">Custom Percentage</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      {splitSession.shares.map((sh) => (
+                        <div
+                          key={sh.userId}
+                          className="flex items-center justify-between text-[10.5px] rounded-lg bg-white/[0.04] px-2.5 py-1.5"
+                        >
+                          <span>
+                            {sh.name} ({sh.percentage}%) ·{' '}
+                            <strong className="font-mono-tabular text-amber-300">
+                              ${sh.amountUsd.toLocaleString()}
+                            </strong>
+                          </span>
+                          {sh.authorized ? (
+                            <span className="font-mono-tabular text-[9.5px] text-emerald-300">
+                              ✓ {sh.shareToken?.slice(0, 18)}…
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSplitSession((prev) =>
+                                  prev ? authorizeTravelerSplitShare(prev, sh.userId) : prev,
+                                )
+                              }
+                              className="rounded bg-sky-400/20 hover:bg-sky-400/35 px-2 py-0.5 text-[10px] font-semibold text-sky-200 cursor-pointer"
+                            >
+                              Authorize Share
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = finalizeGroupSplitPaySession(splitSession);
+                        if (res.ok) {
+                          confirmAllTripSegments();
+                          setCheckoutStage('confirmed');
+                          pushNotification({
+                            title: 'Group Split-Pay Issued Atomically',
+                            body: `All ${splitSession.shares.length} shares cleared (${res.pnrs.join(', ')}).`,
+                            channel: 'system',
+                          });
+                        } else {
+                          pushNotification({
+                            title: 'Split-Pay Pending',
+                            body: res.reason ?? 'Awaiting traveler authorizations.',
+                            channel: 'system',
+                          });
+                        }
+                      }}
+                      className="w-full rounded-lg bg-sky-400/20 hover:bg-sky-400/30 border border-sky-400/45 py-1.5 text-[11px] font-semibold text-sky-100 cursor-pointer"
+                    >
+                      Finalize Atomic Group Split-Pay
+                    </button>
+                  </div>
+                )}
 
                 <label className="flex items-center gap-2 text-[10.5px] text-zinc-400 cursor-pointer pt-1 border-t border-white/10">
                   <input

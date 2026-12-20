@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { AntiJumpReflowQueue } from '../multiplayer/consensusLayout';
+import { compileAnonymousRoomRule, isItemMaskedForUser } from '../services/groupMediator';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { TreemapLayoutResult, TreemapWorkerRequest } from '../types/oasis';
@@ -28,6 +29,9 @@ export function useTreemapWorker() {
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
   const voteRevision = useMultiplayerStore((s) => s.voteRevision);
+  const privateSubmissions = useMultiplayerStore((s) => s.privateSubmissions);
+  const surpriseMasks = useMultiplayerStore((s) => s.surpriseMasks);
+  const localUser = useMultiplayerStore((s) => s.localUser);
   const partnerOverlayActive = Boolean(
     tripDna.partnerOverlays && tripDna.partnerOverlays.length > 0,
   );
@@ -98,6 +102,11 @@ export function useTreemapWorker() {
     const isVoteOnlyChange = prevVoteRevisionRef.current !== voteRevision;
     prevVoteRevisionRef.current = voteRevision;
 
+    const policy = compileAnonymousRoomRule(privateSubmissions);
+    const hiddenSurpriseItemIds = surpriseMasks
+      .filter((m) => isItemMaskedForUser(m.itemId, localUser.userId, surpriseMasks))
+      .map((m) => m.itemId);
+
     const payload: TreemapWorkerRequest = {
       requestId,
       items,
@@ -113,6 +122,8 @@ export function useTreemapWorker() {
       consensusViewMode,
       votesByItem,
       participantCount: Math.max(1, Object.keys(participants).length),
+      anonymousMaxPriceCap: policy.effectiveMaxTotalBudgetUsd,
+      hiddenSurpriseItemIds,
     };
 
     // Anti-Jump Consensus Guard: debounce multiplayer vote-triggered re-layouts by 1600ms
@@ -131,13 +142,16 @@ export function useTreemapWorker() {
     parsedIntent,
     participants,
     partnerOverlayActive,
+    privateSubmissions,
     scopedRegion,
     searchMode,
     setLayoutResult,
+    surpriseMasks,
     tripConstitution,
     voteRevision,
     votesByItem,
     xAxis,
     yAxis,
+    localUser.userId,
   ]);
 }

@@ -109,6 +109,7 @@ export function SpatialHud() {
   const setConsensusViewMode = useMultiplayerStore((s) => s.setConsensusViewMode);
   const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
   const setMultiplayerDrawerOpen = useMultiplayerStore((s) => s.setMultiplayerDrawerOpen);
+  const setMediatorOpen = useMultiplayerStore((s) => s.setMediatorOpen);
   const toggleSimulateCoPlanners = useMultiplayerStore((s) => s.toggleSimulateCoPlanners);
 
   const aboundOverlay = tripDna.partnerOverlays?.find(
@@ -635,6 +636,19 @@ export function SpatialHud() {
               <span className="font-mono-tabular text-[10px] font-bold">
                 {simulateCoPlanners ? 'LIVE' : 'OFF'}
               </span>
+            </button>
+
+            {/* Open Neutral Group Mediator ("Shuttle Diplomacy") */}
+            <button
+              type="button"
+              onClick={() => {
+                setMultiplayerDrawerOpen(false);
+                setMediatorOpen(true);
+              }}
+              className="flex w-full items-center justify-between rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/45 px-3 py-2 text-amber-200 font-semibold transition cursor-pointer"
+            >
+              <span>Whisper to Neutral Group Mediator</span>
+              <span className="text-[10px] font-mono-tabular">Open →</span>
             </button>
 
             {/* Group View vs My View Treemap Toggle */}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { A11yMirror } from './components/A11yMirror';
 import { CommandPill } from './components/CommandPill';
+import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
 import { ProviderHubModal } from './components/ProviderHubModal';
 import { SpatialCanvas } from './components/SpatialCanvas';
@@ -15,6 +16,16 @@ export function App() {
   useTreemapWorker();
   const hydrateCanonicalState = useOasisStore((s) => s.hydrateCanonicalState);
   const initRoomSync = useMultiplayerStore((s) => s.initRoomSync);
+  const mediatorOpen = useMultiplayerStore((s) => s.mediatorOpen);
+  const setMediatorOpen = useMultiplayerStore((s) => s.setMediatorOpen);
+  const privateSubmissions = useMultiplayerStore((s) => s.privateSubmissions);
+  const addPrivateSubmission = useMultiplayerStore((s) => s.addPrivateSubmission);
+  const surpriseMasks = useMultiplayerStore((s) => s.surpriseMasks);
+  const addSurpriseMask = useMultiplayerStore((s) => s.addSurpriseMask);
+  const travelerOrigins = useMultiplayerStore((s) => s.travelerOrigins);
+  const setTravelerOrigins = useMultiplayerStore((s) => s.setTravelerOrigins);
+  const splitBlocks = useMultiplayerStore((s) => s.splitBlocks);
+  const addSplitBlock = useMultiplayerStore((s) => s.addSplitBlock);
 
   useEffect(() => {
     void hydrateCanonicalState();
@@ -34,6 +45,18 @@ export function App() {
       <TripDock />
       <ProviderHubModal />
       <LoyaltyWalletModal />
+      <GroupMediatorModal
+        open={mediatorOpen}
+        onClose={() => setMediatorOpen(false)}
+        submissions={privateSubmissions}
+        onAddSubmission={addPrivateSubmission}
+        surpriseMasks={surpriseMasks}
+        onAddSurpriseMask={addSurpriseMask}
+        origins={travelerOrigins}
+        onUpdateOrigins={setTravelerOrigins}
+        splitBlocks={splitBlocks}
+        onAddSplitBlock={addSplitBlock}
+      />
       <A11yMirror />
     </main>
   );
