@@ -19,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
-import { LOD_STAGE_META, LOD_STAGE_ORDER, type LodStage } from '../utils/lod';
+import { LOD_STAGE_META } from '../utils/lod';
+import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
@@ -70,8 +71,15 @@ function sampleAxisAtWorldCoord(
 
 export function SpatialHud() {
   const camera = useOasisStore((s) => s.camera);
+  const maxGridScale = useOasisStore((s) => s.maxGridScale);
   const viewport = useOasisStore((s) => s.viewport);
   const lodStage = useOasisStore((s) => s.lodStage);
+  const focusedItemId = useOasisStore((s) => s.focusedItemId);
+  const focusedLod = useOasisStore((s) => s.focusedLod);
+  const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
+  const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
+  const zoomDetentProgress = useOasisStore((s) => s.zoomDetentProgress);
+  const zoomDetentLabel = useOasisStore((s) => s.zoomDetentLabel);
   const layout = useOasisStore((s) => s.layout);
   const xAxis = useOasisStore((s) => s.xAxis);
   const yAxis = useOasisStore((s) => s.yAxis);
@@ -133,6 +141,8 @@ export function SpatialHud() {
     [tripDna, tripDock],
   );
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
+  const openCompareOverlay = useOasisStore((s) => s.openCompareOverlay);
+  const closeCompareOverlay = useOasisStore((s) => s.closeCompareOverlay);
   const setGuideCallouts = useOasisStore((s) => s.setGuideCallouts);
   const clearGuideCallouts = useOasisStore((s) => s.clearGuideCallouts);
   const dismissNotification = useOasisStore((s) => s.dismissNotification);
@@ -173,11 +183,12 @@ export function SpatialHud() {
 
   const handleResetView = () => {
     setFocusedItem(null);
+    closeCompareOverlay();
     const hero =
       layout.rectsById['hero-alaskan-glacier-cruise'] ??
       layout.rectsById['hero-overwater-bungalow'] ??
       layout.tiles[0]?.items[0];
-    const targetScale = 0.92;
+    const targetScale = Math.min(0.92, maxGridScale);
     const cx = hero ? hero.x + hero.width / 2 : layout.worldWidth / 2;
     const cy = hero ? hero.y + hero.height / 2 : layout.worldHeight / 2;
     requestCameraGlide({
@@ -189,8 +200,65 @@ export function SpatialHud() {
     });
   };
 
+  const getTopVisiblePairIds = (): string[] => {
+    const viewMinX = -camera.x / Math.max(0.01, camera.scale);
+    const viewMinY = -camera.y / Math.max(0.01, camera.scale);
+    const viewMaxX = (viewport.width - camera.x) / Math.max(0.01, camera.scale);
+    const viewMaxY = (viewport.height - camera.y) / Math.max(0.01, camera.scale);
+    const visible = Object.values(layout.rectsById)
+      .filter(
+        (r) =>
+          r.x + r.width >= viewMinX &&
+          r.x <= viewMaxX &&
+          r.y + r.height >= viewMinY &&
+          r.y <= viewMaxY,
+      )
+      .sort((a, b) => a.rank - b.rank);
+    const pool = visible.length >= 2 ? visible : Object.values(layout.rectsById).sort((a, b) => a.rank - b.rank);
+    return pool.slice(0, 2).map((r) => r.id);
+  };
+
   const handleZoomStep = (factor: number) => {
-    const nextScale = Math.max(0.4, Math.min(4.5, camera.scale * factor));
+    if (factor < 1) {
+      if (focusedItemId && focusedLod === 4) {
+        setFocusedItem(focusedItemId, 3, 'click');
+        return;
+      }
+      if (focusedItemId || compareOverlayOpen) {
+        setFocusedItem(null);
+        closeCompareOverlay();
+        const cx = viewport.width / 2;
+        const cy = viewport.height / 2;
+        const wx = (cx - camera.x) / camera.scale;
+        const wy = (cy - camera.y) / camera.scale;
+        requestCameraGlide({
+          x: cx - wx * maxGridScale,
+          y: cy - wy * maxGridScale,
+          scale: maxGridScale,
+          source: 'human',
+          durationMs: 240,
+        });
+        return;
+      }
+    } else {
+      if (focusedItemId && focusedLod === 3) {
+        setFocusedItem(focusedItemId, 4, 'click');
+        return;
+      }
+      if (camera.scale >= maxGridScale - 0.02 && !focusedItemId && !compareOverlayOpen) {
+        if (compareTrayIds.length >= 2) {
+          openCompareOverlay();
+        } else {
+          const wx = (viewport.width / 2 - camera.x) / camera.scale;
+          const wy = (viewport.height / 2 - camera.y) / camera.scale;
+          const focal = findFocalRectAtWorldPoint(layout, wx, wy);
+          if (focal) setFocusedItem(focal.id, 3, 'click');
+        }
+        return;
+      }
+    }
+
+    const nextScale = Math.max(0.4, Math.min(maxGridScale, camera.scale * factor));
     const cx = viewport.width / 2;
     const cy = viewport.height / 2;
     const wx = (cx - camera.x) / camera.scale;
@@ -204,18 +272,63 @@ export function SpatialHud() {
     });
   };
 
-  const handleJumpToStage = (stage: LodStage) => {
-    const targetScale = LOD_STAGE_META[stage].targetScale;
+  type HierarchyPillId = 'macro' | 'cluster' | 'shortlist' | 'grid_cap' | 'compare' | 'focus';
+
+  const activeHierarchyPill: HierarchyPillId = compareOverlayOpen
+    ? 'compare'
+    : focusedItemId
+      ? 'focus'
+      : lodStage === 'LOD 2B' || camera.scale >= maxGridScale * 0.92
+        ? 'grid_cap'
+        : lodStage === 'LOD 2A'
+          ? 'shortlist'
+          : lodStage === 'LOD 1'
+            ? 'cluster'
+            : 'macro';
+
+  const handleHierarchyJump = (pill: HierarchyPillId) => {
     const cx = viewport.width / 2;
     const cy = viewport.height / 2;
     const wx = (cx - camera.x) / camera.scale;
     const wy = (cy - camera.y) / camera.scale;
+
+    if (pill === 'compare') {
+      const targetIds = compareTrayIds.length >= 2 ? compareTrayIds : getTopVisiblePairIds();
+      if (targetIds.length >= 2) {
+        openCompareOverlay(targetIds);
+      }
+      return;
+    }
+
+    if (pill === 'focus') {
+      if (focusedItemId && focusedLod === 3) {
+        setFocusedItem(focusedItemId, 4, 'click');
+        return;
+      }
+      const focal = findFocalRectAtWorldPoint(layout, wx, wy);
+      if (focal) {
+        setFocusedItem(focal.id, 3, 'click');
+      }
+      return;
+    }
+
+    setFocusedItem(null);
+    closeCompareOverlay();
+    const targetScale =
+      pill === 'macro'
+        ? Math.min(maxGridScale, 0.65)
+        : pill === 'cluster'
+          ? Math.min(maxGridScale, 1.02)
+          : pill === 'shortlist'
+            ? Math.min(maxGridScale, Math.min(1.45, maxGridScale * 0.86))
+            : maxGridScale;
+
     requestCameraGlide({
       x: cx - wx * targetScale,
       y: cy - wy * targetScale,
       scale: targetScale,
       source: 'human',
-      durationMs: 380,
+      durationMs: 360,
     });
   };
 
@@ -373,8 +486,8 @@ export function SpatialHud() {
       {/* TOP-RIGHT CLUSTER: LOD Badge, Reset View, Trip Constitution, Guide Mode, Minimap */}
       <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex max-w-[66vw] flex-col items-end gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
-          {/* 6-Stage Semantic Zoom Pill + Quick-Jump Buttons */}
-          <div className="oasis-glass flex items-center gap-1 rounded-full px-2 py-1">
+          {/* Purposeful Semantic Zoom Hierarchy Pill (4-6 Card Grid Cap + Compare + Focus/360) */}
+          <div className="oasis-glass relative flex items-center gap-1 rounded-full px-2 py-1">
             <button
               type="button"
               aria-label="Zoom out"
@@ -385,39 +498,77 @@ export function SpatialHud() {
             </button>
             <div className="flex items-center gap-1 px-1">
               <Layers className="h-3.5 w-3.5 text-amber-300" />
-              <span className="text-[11px] font-semibold text-white">{lodStage}</span>
-              <span className="hidden 2xl:inline text-[11px] text-zinc-400">
-                {LOD_STAGE_META[lodStage].name}
+              <span className="text-[11px] font-semibold text-white whitespace-nowrap">
+                {compareOverlayOpen
+                  ? 'Compare'
+                  : focusedItemId
+                    ? focusedLod === 4
+                      ? '360°'
+                      : 'Focus'
+                    : lodStage}
+              </span>
+              <span className="hidden 2xl:inline text-[10.5px] text-zinc-400 whitespace-nowrap">
+                {compareOverlayOpen
+                  ? 'Side-by-Side'
+                  : focusedItemId
+                    ? LOD_STAGE_META[lodStage].name
+                    : activeHierarchyPill === 'grid_cap'
+                      ? '4–6 Grid Cap'
+                      : LOD_STAGE_META[lodStage].name}
               </span>
               <span className="font-mono-tabular text-[10px] text-amber-300/90">
                 {camera.scale.toFixed(2)}×
               </span>
             </div>
             <div className="hidden xl:flex items-center gap-0.5 border-l border-white/10 pl-1.5">
-              {LOD_STAGE_ORDER.map((stage) => (
+              {(
+                [
+                  { id: 'macro', label: 'Macro (0)', title: 'Macro (LOD 0)' },
+                  { id: 'cluster', label: 'Cluster (1)', title: 'Cluster (LOD 1)' },
+                  { id: 'shortlist', label: 'Shortlist (2A)', title: 'Shortlist (LOD 2A)' },
+                  { id: 'grid_cap', label: '4–6 Grid (2B Cap)', title: '4–6 Grid (LOD 2B Cap)' },
+                  { id: 'compare', label: 'Compare (2–3)', title: 'Compare (2–3)' },
+                  { id: 'focus', label: 'Focus / 360°', title: 'Focus / 360°' },
+                ] as const
+              ).map((pill) => (
                 <button
-                  key={stage}
+                  key={pill.id}
                   type="button"
-                  title={`Jump to ${stage} (${LOD_STAGE_META[stage].name})`}
-                  onClick={() => handleJumpToStage(stage)}
-                  className={`rounded-full px-1.5 py-0.5 font-mono-tabular text-[9.5px] transition cursor-pointer ${
-                    lodStage === stage
-                      ? 'bg-amber-400 text-black font-bold'
+                  title={pill.title}
+                  onClick={() => handleHierarchyJump(pill.id)}
+                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] whitespace-nowrap transition cursor-pointer ${
+                    activeHierarchyPill === pill.id
+                      ? pill.id === 'compare'
+                        ? 'bg-sky-400 text-black font-bold'
+                        : 'bg-amber-400 text-black font-bold'
                       : 'text-zinc-400 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {stage.replace('LOD ', '')}
+                  {pill.label}
                 </button>
               ))}
             </div>
             <button
               type="button"
               aria-label="Zoom in"
-              onClick={() => handleZoomStep(1.32)}
+              onClick={() => handleZoomStep(1.28)}
               className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-300 cursor-pointer"
             >
               <Plus className="h-3 w-3" />
             </button>
+            {zoomDetentProgress > 0.04 && (
+              <div
+                title={zoomDetentLabel ?? 'Detent charging'}
+                className="pointer-events-none absolute -bottom-1 left-4 right-4 h-0.5 overflow-hidden rounded-full bg-white/15"
+              >
+                <div
+                  style={{ width: `${Math.round(zoomDetentProgress * 100)}%` }}
+                  className={`h-full transition-all ${
+                    zoomDetentLabel?.includes('Compare') ? 'bg-sky-400' : 'bg-amber-400'
+                  }`}
+                />
+              </div>
+            )}
           </div>
 
           {/* Trip Constitution Trigger */}

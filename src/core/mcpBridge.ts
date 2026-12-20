@@ -82,6 +82,8 @@ export interface OasisMcpBridge {
     body: string;
   }) => { ok: boolean; status: string; gateId?: string };
   approve_tier3_gate: (args: { approved: boolean }) => { ok: boolean; reason?: string };
+  compare_items: (args: { itemIds: string[] }) => { ok: boolean; itemIds: string[]; reason?: string };
+  clear_compare: () => { ok: boolean };
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -431,6 +433,42 @@ export function createOasisMcpBridge(): OasisMcpBridge {
         ok: false,
         reason: 'Tier 3 Hard Human Gate cannot be approved via MCP or Drive Mode — explicit human UI click required.',
       };
+    },
+
+    compare_items({ itemIds }) {
+      const store = useOasisStore.getState();
+      const validIds = Array.from(new Set(itemIds ?? []))
+        .filter((id) => store.items.some((it) => it.id === id))
+        .slice(0, 3);
+      if (validIds.length < 2) {
+        return {
+          ok: false,
+          itemIds: validIds,
+          reason: 'compare_items requires 2 or 3 valid catalog itemIds.',
+        };
+      }
+      const decision = commandBus.dispatch(
+        'ai_mcp',
+        'UI_TOGGLE',
+        () => {
+          store.openCompareOverlay(validIds);
+          store.pushNotification({
+            title: `MCP: Head-to-Head Compare (${validIds.length})`,
+            body: `Opened side-by-side matrix for ${validIds.length} finalists.`,
+            channel: 'mcp',
+          });
+        },
+        { itemIds: validIds },
+      );
+      return { ok: decision.accepted, itemIds: validIds, reason: decision.reason };
+    },
+
+    clear_compare() {
+      const store = useOasisStore.getState();
+      const decision = commandBus.dispatch('ai_mcp', 'UI_TOGGLE', () => {
+        store.clearCompareTray();
+      });
+      return { ok: decision.accepted };
     },
   };
 }

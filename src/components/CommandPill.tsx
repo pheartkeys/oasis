@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Calendar,
   Compass,
   Filter,
@@ -66,6 +67,12 @@ export function CommandPill() {
   const isLayoutComputing = useOasisStore((s) => s.isLayoutComputing);
   const layout = useOasisStore((s) => s.layout);
   const viewport = useOasisStore((s) => s.viewport);
+  const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
+  const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
+  const items = useOasisStore((s) => s.items);
+  const openCompareOverlay = useOasisStore((s) => s.openCompareOverlay);
+  const clearCompareTray = useOasisStore((s) => s.clearCompareTray);
+  const toggleCompareTrayItem = useOasisStore((s) => s.toggleCompareTrayItem);
 
   const setSearchQuery = useOasisStore((s) => s.setSearchQuery);
   const applyParsedIntent = useOasisStore((s) => s.applyParsedIntent);
@@ -239,6 +246,61 @@ export function CommandPill() {
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-11 z-35 flex flex-col items-center gap-2 px-4">
+      {/* Compact Floating Compare Tray Pill (when 1-3 cards are queued) */}
+      {compareTrayIds.length > 0 && !compareOverlayOpen && (
+        <div
+          data-testid="floating-compare-pill"
+          className="pointer-events-auto oasis-glass flex flex-wrap items-center justify-center gap-2 rounded-full border border-sky-400/50 px-3 py-1.5 shadow-[0_10px_32px_rgba(14,165,233,0.22)]"
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-sky-300" />
+            Compare ({compareTrayIds.length}/3)
+          </span>
+          <div className="hidden sm:flex items-center gap-1">
+            {compareTrayIds.map((id) => {
+              const title = items.find((i) => i.id === id)?.title ?? id;
+              return (
+                <span
+                  key={id}
+                  className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-200 max-w-[130px]"
+                >
+                  <span className="truncate">{title}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${title} from compare tray`}
+                    onClick={() => toggleCompareTrayItem(id)}
+                    className="rounded-full hover:bg-white/20 p-0.5 cursor-pointer"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+          {compareTrayIds.length >= 2 ? (
+            <button
+              type="button"
+              onClick={() => openCompareOverlay()}
+              className="rounded-full bg-sky-400 hover:bg-sky-300 px-3 py-1 text-[11px] font-bold text-black transition cursor-pointer"
+            >
+              Compare ({compareTrayIds.length}) · Launch Side-by-Side
+            </button>
+          ) : (
+            <span className="text-[10.5px] text-zinc-400">
+              Select 1 more card or zoom a shared edge
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label="Clear compare tray"
+            onClick={() => clearCompareTray()}
+            className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       {/* Parsed 4D Intent HUD Chips + Voice Transcript Bar */}
       <div className="pointer-events-auto flex max-w-2xl flex-wrap items-center justify-center gap-1.5">
         {voiceListening && (

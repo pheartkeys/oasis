@@ -5,10 +5,12 @@ import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import {
+  computeGentleFrameNudge,
+  computeMaxGridScale,
   resolveCameraLodStage,
   resolveCardLodStage,
-  SEMANTIC_ZOOM_THRESHOLDS,
   stageRank,
+  stepElasticZoomDetent,
   type LodStage,
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
@@ -17,13 +19,14 @@ import {
   WorldCollaboratorCursors,
 } from './CollaboratorLayer';
 import { CardThreadPanel } from './CardThreadPanel';
+import { CompareWorkbenchOverlay } from './CompareWorkbenchOverlay';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
 
 const MIN_SCALE = 0.4;
-const MAX_SCALE = 4.5;
 const FRICTION = 0.91;
 const MIN_VELOCITY = 0.15;
 const COMMIT_SCALE_SETTLE_MS = 120;
+const DETENT_DECAY_MS = 420;
 
 /**
  * Pure helper locating the focal card beneath a world-space reticle point.
@@ -63,6 +66,7 @@ export function SpatialCanvas() {
   const items = useOasisStore((s) => s.items);
   const camera = useOasisStore((s) => s.camera);
   const committedScale = useOasisStore((s) => s.committedScale);
+  const maxGridScale = useOasisStore((s) => s.maxGridScale);
   const viewport = useOasisStore((s) => s.viewport);
   const lodStage = useOasisStore((s) => s.lodStage);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
@@ -71,6 +75,11 @@ export function SpatialCanvas() {
   const viewMode = useOasisStore((s) => s.viewMode);
   const tripDock = useOasisStore((s) => s.tripDock);
   const watchlistIds = useOasisStore((s) => s.watchlistIds);
+  const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
+  const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
+  const zoomDetentProgress = useOasisStore((s) => s.zoomDetentProgress);
+  const zoomDetentLabel = useOasisStore((s) => s.zoomDetentLabel);
+  const zoomDetentCursor = useOasisStore((s) => s.zoomDetentCursor);
   const focusedItemId = useOasisStore((s) => s.focusedItemId);
   const focusedLod = useOasisStore((s) => s.focusedLod);
   const pendingGlide = useOasisStore((s) => s.pendingGlide);
@@ -85,10 +94,15 @@ export function SpatialCanvas() {
 
   const setCamera = useOasisStore((s) => s.setCamera);
   const setCommittedScale = useOasisStore((s) => s.setCommittedScale);
+  const setMaxGridScale = useOasisStore((s) => s.setMaxGridScale);
   const setViewport = useOasisStore((s) => s.setViewport);
   const setLodStage = useOasisStore((s) => s.setLodStage);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const toggleWatchlist = useOasisStore((s) => s.toggleWatchlist);
+  const toggleCompareTrayItem = useOasisStore((s) => s.toggleCompareTrayItem);
+  const openCompareOverlay = useOasisStore((s) => s.openCompareOverlay);
+  const closeCompareOverlay = useOasisStore((s) => s.closeCompareOverlay);
+  const setZoomDetent = useOasisStore((s) => s.setZoomDetent);
   const setHoveredItemId = useOasisStore((s) => s.setHoveredItemId);
   const pinToTrip = useOasisStore((s) => s.pinToTrip);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
@@ -101,7 +115,11 @@ export function SpatialCanvas() {
 
   const cameraRef = useRef<CameraState>(camera);
   const committedScaleRef = useRef<number>(committedScale);
+  const maxGridScaleRef = useRef<number>(maxGridScale);
   const lodStageRef = useRef<LodStage>(lodStage);
+  const overscrollImpulseRef = useRef<number>(0);
+  const detentDecayTimerRef = useRef<number | null>(null);
+  const settleNudgeTimerRef = useRef<number | null>(null);
   const focalScreenRef = useRef<{ x: number; y: number }>({
     x: viewport.width / 2,
     y: viewport.height / 2,
@@ -147,6 +165,7 @@ export function SpatialCanvas() {
 
   const pinnedIds = useMemo(() => new Set(tripDock.map((s) => s.itemId)), [tripDock]);
   const watchlistSet = useMemo(() => new Set(watchlistIds), [watchlistIds]);
+  const compareTraySet = useMemo(() => new Set(compareTrayIds), [compareTrayIds]);
 
   // Hybrid GPU Gesture Scale: pan runs at scale(1) with native crisp Retina typography;
   // active wheel/pinch frames composite at scale(camera.scale / committedScale) on the GPU.
@@ -181,49 +200,117 @@ export function SpatialCanvas() {
   );
 
   /**
-   * Continuous Focal-Reticle Auto-Promotion & Peel-Back:
-   * - Crossing >= 2.35x promotes the tile under the focal point to LOD 3 workbench
-   * - Crossing >= 3.45x promotes the focal card to LOD 4 Spatial Inspection Deck
-   * - Zooming back below 3.33x peels LOD 4 -> LOD 3, and below 2.23x peels LOD 3 -> LOD 2B
+   * Recomputes dynamic 4-6 card maxGridScale for the current viewport center with smooth
+   * interpolation during lateral panning so moving between hero and uniform chunks never jolts.
+   */
+  const syncDynamicGridCap = useCallback(
+    (cur: CameraState, immediate = false) => {
+      const st = useOasisStore.getState();
+      if (st.layout.totalItems === 0 || st.viewport.width <= 0 || st.viewport.height <= 0) return;
+
+      const centerWorld = {
+        x: (st.viewport.width / 2 - cur.x) / Math.max(0.01, cur.scale),
+        y: (st.viewport.height / 2 - cur.y) / Math.max(0.01, cur.scale),
+      };
+      const targetCap = computeMaxGridScale(
+        st.viewport.width,
+        st.viewport.height,
+        centerWorld,
+        st.layout.rectsById,
+      );
+      const prevCap = maxGridScaleRef.current;
+      const smoothedCap = immediate ? targetCap : prevCap + (targetCap - prevCap) * 0.22;
+
+      if (Math.abs(smoothedCap - prevCap) > 0.004) {
+        maxGridScaleRef.current = smoothedCap;
+        setMaxGridScale(Number(smoothedCap.toFixed(4)));
+      }
+
+      // If freeform grid camera exceeds updated cap during lateral pan, ease it gently back onto cap
+      if (!st.focusedItemId && !st.compareOverlayOpen && cur.scale > smoothedCap + 0.005) {
+        const cx = st.viewport.width / 2;
+        const cy = st.viewport.height / 2;
+        const wx = (cx - cur.x) / cur.scale;
+        const wy = (cy - cur.y) / cur.scale;
+        cameraRef.current = {
+          x: cx - wx * smoothedCap,
+          y: cy - wy * smoothedCap,
+          scale: smoothedCap,
+        };
+        applyGpuTransform(cameraRef.current);
+      }
+    },
+    [applyGpuTransform, setMaxGridScale],
+  );
+
+  /**
+   * Gentle Frame Settle:
+   * When wheel/drag settles near maxGridScale (>= 0.92 * maxGridScale), applies a subtle
+   * (<= 36px) magnetic pan nudge so none of the 4-6 primary cards is needlessly sliced in half.
+   */
+  const scheduleGentleFrameSettle = useCallback(() => {
+    if (settleNudgeTimerRef.current !== null) {
+      window.clearTimeout(settleNudgeTimerRef.current);
+      settleNudgeTimerRef.current = null;
+    }
+    settleNudgeTimerRef.current = window.setTimeout(() => {
+      settleNudgeTimerRef.current = null;
+      const st = useOasisStore.getState();
+      if (st.focusedItemId || st.compareOverlayOpen || dragRef.current.active || glideAnimRef.current?.active) {
+        return;
+      }
+      const cur = cameraRef.current;
+      const { dx, dy } = computeGentleFrameNudge({
+        camera: cur,
+        viewportWidth: st.viewport.width,
+        viewportHeight: st.viewport.height,
+        laidOutRects: st.layout.rectsById,
+        maxGridScale: maxGridScaleRef.current,
+        maxNudgePx: 36,
+      });
+      if (Math.abs(dx) >= 4 || Math.abs(dy) >= 4) {
+        requestCameraGlide({
+          x: cur.x + dx,
+          y: cur.y + dy,
+          scale: cur.scale,
+          source: 'background',
+          durationMs: 220,
+        });
+      }
+    }, 240);
+  }, [requestCameraGlide]);
+
+  /**
+   * Semantic Stage Sync (capped at LOD 2B on the freeform 4-6 card grid; LOD 3 / LOD 4
+   * are entered purposefully via elastic detent, Compare Matrix, or explicit focus).
    */
   const syncSemanticStageAndFocalPromotion = useCallback(
     (cur: CameraState) => {
+      syncDynamicGridCap(cur, false);
+      const st = useOasisStore.getState();
       const prevStage = lodStageRef.current;
-      const nextStage = resolveCameraLodStage(cur.scale, prevStage);
+      let nextStage: LodStage;
+
+      if (st.focusedItemId && st.focusedLod === 4) {
+        nextStage = 'LOD 4';
+      } else if ((st.focusedItemId && st.focusedLod === 3) || st.compareOverlayOpen) {
+        nextStage = 'LOD 3';
+      } else {
+        const rawStage = resolveCameraLodStage(cur.scale, prevStage);
+        const cappedRank = Math.min(stageRank(rawStage), stageRank('LOD 2B'));
+        nextStage =
+          cur.scale >= maxGridScaleRef.current * 0.92
+            ? 'LOD 2B'
+            : (['LOD 0', 'LOD 1', 'LOD 2A', 'LOD 2B'][cappedRank] as LodStage);
+      }
 
       if (nextStage !== prevStage) {
         lodStageRef.current = nextStage;
         setLodStage(nextStage);
-        // Immediately commit crisp screen-space geometry when crossing any semantic zoom threshold
         scheduleCommittedScaleSettle(true);
-
-        const st = useOasisStore.getState();
-        const fx = focalScreenRef.current.x;
-        const fy = focalScreenRef.current.y;
-        const worldX = (fx - cur.x) / cur.scale;
-        const worldY = (fy - cur.y) / cur.scale;
-
-        if (nextStage === 'LOD 3') {
-          const targetId =
-            st.focusedItemId ?? findFocalRectAtWorldPoint(st.layout, worldX, worldY)?.id ?? null;
-          if (targetId) {
-            setFocusedItem(targetId, 3, 'zoom');
-          }
-        } else if (nextStage === 'LOD 4') {
-          const targetId =
-            st.focusedItemId ?? findFocalRectAtWorldPoint(st.layout, worldX, worldY)?.id ?? null;
-          if (targetId) {
-            setFocusedItem(targetId, 4, 'zoom');
-          }
-        } else {
-          // Peeled back to LOD 2B or lower: release zoom-promoted workbench smoothly
-          if (st.focusedItemId && (st.focusSource === 'zoom' || cur.scale < SEMANTIC_ZOOM_THRESHOLDS.LOD3_ENTER - SEMANTIC_ZOOM_THRESHOLDS.HYSTERESIS_BAND)) {
-            setFocusedItem(null);
-          }
-        }
       }
     },
-    [scheduleCommittedScaleSettle, setFocusedItem, setLodStage],
+    [scheduleCommittedScaleSettle, setLodStage, syncDynamicGridCap],
   );
 
   const scheduleStoreSync = useCallback(() => {
@@ -249,6 +336,26 @@ export function SpatialCanvas() {
   useEffect(() => {
     lodStageRef.current = lodStage;
   }, [lodStage]);
+
+  useEffect(() => {
+    maxGridScaleRef.current = maxGridScale;
+  }, [maxGridScale]);
+
+  // Keep LOD stage synced whenever focus or compare overlay opens/closes
+  useEffect(() => {
+    if (focusedItemId && focusedLod === 4) {
+      setLodStage('LOD 4');
+    } else if ((focusedItemId && focusedLod === 3) || compareOverlayOpen) {
+      setLodStage('LOD 3');
+    } else {
+      syncSemanticStageAndFocalPromotion(cameraRef.current);
+    }
+  }, [compareOverlayOpen, focusedItemId, focusedLod, setLodStage, syncSemanticStageAndFocalPromotion]);
+
+  // Recompute dynamic 4-6 card maxGridScale immediately on viewport or layout change
+  useEffect(() => {
+    syncDynamicGridCap(cameraRef.current, true);
+  }, [layout.requestId, syncDynamicGridCap, viewport.height, viewport.width]);
 
   useEffect(() => {
     return commandBus.onCancelGlide((reason) => {
@@ -328,7 +435,7 @@ export function SpatialCanvas() {
           to: {
             x: g.x,
             y: g.y,
-            scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, g.scale)),
+            scale: Math.max(MIN_SCALE, Math.min(maxGridScaleRef.current, g.scale)),
           },
           arcZoom: Boolean(g.arcZoom),
           source: g.source,
@@ -402,10 +509,38 @@ export function SpatialCanvas() {
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (storeSyncRafRef.current !== null) window.cancelAnimationFrame(storeSyncRafRef.current);
       if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+      if (detentDecayTimerRef.current !== null) window.clearTimeout(detentDecayTimerRef.current);
+      if (settleNudgeTimerRef.current !== null) window.clearTimeout(settleNudgeTimerRef.current);
     };
   }, [applyGpuTransform, scheduleCommittedScaleSettle, scheduleStoreSync]);
 
-  // Shared cursor-centered zoom handler (used on canvas AND forwarded from LOD 3/4 overlays!)
+  // Clean 1-Notch Return to 4-6 Card LOD 2B Grid Cap (eliminating any 1-3 card raw grid states)
+  const exitOverlaysToGridCap = useCallback(() => {
+    const st = useOasisStore.getState();
+    const cur = cameraRef.current;
+    const cap = maxGridScaleRef.current;
+    setFocusedItem(null);
+    closeCompareOverlay();
+    overscrollImpulseRef.current = 0;
+    setZoomDetent(0, null, null);
+
+    const cx = st.viewport.width / 2;
+    const cy = st.viewport.height / 2;
+    const wx = (cx - cur.x) / Math.max(0.01, cur.scale);
+    const wy = (cy - cur.y) / Math.max(0.01, cur.scale);
+    cameraRef.current = {
+      x: cx - wx * cap,
+      y: cy - wy * cap,
+      scale: cap,
+    };
+    committedScaleRef.current = cap;
+    setCommittedScale(cap);
+    setCamera({ ...cameraRef.current });
+    applyGpuTransform(cameraRef.current);
+    setLodStage('LOD 2B');
+  }, [applyGpuTransform, closeCompareOverlay, setCamera, setCommittedScale, setFocusedItem, setLodStage, setZoomDetent]);
+
+  // Shared cursor-centered zoom handler with Dynamic 4-6 Card Grid Ceiling & Elastic Detent
   const handleZoomWheelEvent = useCallback(
     (e: WheelEvent) => {
       const el = containerRef.current;
@@ -414,18 +549,84 @@ export function SpatialCanvas() {
       glideAnimRef.current = null;
 
       const cur = cameraRef.current;
+      const st = useOasisStore.getState();
       const rect = el.getBoundingClientRect();
       const cursorX = e.clientX - rect.left;
       const cursorY = e.clientY - rect.top;
       focalScreenRef.current = { x: cursorX, y: cursorY };
 
-      const zoomIntensity = e.deltaMode === 1 ? 0.08 : 0.0044;
-      const zoomFactor = Math.exp(-e.deltaY * zoomIntensity);
-      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, cur.scale * zoomFactor));
+      const worldX = (cursorX - cur.x) / Math.max(0.01, cur.scale);
+      const worldY = (cursorY - cur.y) / Math.max(0.01, cur.scale);
 
-      const worldX = (cursorX - cur.x) / cur.scale;
-      const worldY = (cursorY - cur.y) / cur.scale;
+      const step = stepElasticZoomDetent({
+        currentScale: cur.scale,
+        maxGridScale: maxGridScaleRef.current,
+        minScale: MIN_SCALE,
+        deltaY: e.deltaY,
+        currentImpulse: overscrollImpulseRef.current,
+        focusedItemId: st.focusedItemId,
+        focusedLod: st.focusedLod,
+        compareOverlayOpen: st.compareOverlayOpen,
+        focalWorldPoint: { x: worldX, y: worldY },
+        laidOutRects: st.layout.rectsById,
+        compareTrayIds: st.compareTrayIds,
+        zoomIntensity: e.deltaMode === 1 ? 0.08 : 0.0044,
+      });
 
+      if (detentDecayTimerRef.current !== null) {
+        window.clearTimeout(detentDecayTimerRef.current);
+        detentDecayTimerRef.current = null;
+      }
+
+      if (step.kind === 'exit_to_lod3_focus') {
+        overscrollImpulseRef.current = 0;
+        setZoomDetent(0, null, null);
+        setFocusedItem(step.itemId, 3, 'zoom');
+        return;
+      }
+
+      if (step.kind === 'exit_to_grid_cap') {
+        exitOverlaysToGridCap();
+        return;
+      }
+
+      if (step.kind === 'trigger_compare') {
+        overscrollImpulseRef.current = 0;
+        setZoomDetent(0, null, null);
+        openCompareOverlay(step.itemIds);
+        pushNotification({
+          title:
+            step.reason === 'boundary_zone'
+              ? 'Boundary-Zoom 2-Card Compare'
+              : `Side-by-Side Compare (${step.itemIds.length})`,
+          body: 'Live rates verified exclusively for your finalists · Zoom out 1 notch to return to 4–6 card grid.',
+          channel: 'system',
+        });
+        return;
+      }
+
+      if (step.kind === 'trigger_focus') {
+        overscrollImpulseRef.current = 0;
+        setZoomDetent(0, null, null);
+        setFocusedItem(step.itemId, step.lod, 'zoom');
+        return;
+      }
+
+      if (step.kind === 'detent_charge') {
+        overscrollImpulseRef.current = step.nextImpulse;
+        setZoomDetent(step.nextImpulse, step.detentLabel, { x: cursorX, y: cursorY });
+        detentDecayTimerRef.current = window.setTimeout(() => {
+          overscrollImpulseRef.current = 0;
+          setZoomDetent(0, null, null);
+        }, DETENT_DECAY_MS);
+        return;
+      }
+
+      // Standard clamped freeform grid zoom ([MIN_SCALE, maxGridScale])
+      overscrollImpulseRef.current = 0;
+      if (st.zoomDetentProgress > 0) setZoomDetent(0, null, null);
+
+      const nextScale = step.nextScale;
       cameraRef.current = {
         x: cursorX - worldX * nextScale,
         y: cursorY - worldY * nextScale,
@@ -436,8 +637,19 @@ export function SpatialCanvas() {
       applyGpuTransform(cameraRef.current);
       scheduleCommittedScaleSettle(false);
       scheduleStoreSync();
+      scheduleGentleFrameSettle();
     },
-    [applyGpuTransform, scheduleCommittedScaleSettle, scheduleStoreSync],
+    [
+      applyGpuTransform,
+      exitOverlaysToGridCap,
+      openCompareOverlay,
+      pushNotification,
+      scheduleCommittedScaleSettle,
+      scheduleGentleFrameSettle,
+      scheduleStoreSync,
+      setFocusedItem,
+      setZoomDetent,
+    ],
   );
 
   // Wheel handler on main canvas
@@ -446,7 +658,8 @@ export function SpatialCanvas() {
     if (!el) return;
 
     const onWheel = (e: WheelEvent) => {
-      if (useOasisStore.getState().focusedItemId && !(e.ctrlKey || e.metaKey)) return;
+      const st = useOasisStore.getState();
+      if ((st.focusedItemId || st.compareOverlayOpen) && !(e.ctrlKey || e.metaKey)) return;
 
       e.preventDefault();
       setFollowingPeerId(null);
@@ -471,11 +684,20 @@ export function SpatialCanvas() {
 
       applyGpuTransform(cameraRef.current);
       scheduleStoreSync();
+      scheduleGentleFrameSettle();
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [applyGpuTransform, handleZoomWheelEvent, scheduleStoreSync, viewport.height, viewport.width]);
+  }, [
+    applyGpuTransform,
+    handleZoomWheelEvent,
+    scheduleGentleFrameSettle,
+    scheduleStoreSync,
+    setFollowingPeerId,
+    viewport.height,
+    viewport.width,
+  ]);
 
   // Lateral Neighbor Shifting for LOD 3 Workbench
   const focusedNeighbors = useMemo(() => {
@@ -514,7 +736,7 @@ export function SpatialCanvas() {
     (neighborItemId: string) => {
       const rect = layout.rectsById[neighborItemId];
       if (!rect) return;
-      const targetScale = Math.max(2.65, Math.min(3.15, cameraRef.current.scale));
+      const targetScale = maxGridScaleRef.current;
       const cx = rect.x + rect.width / 2;
       const cy = rect.y + rect.height / 2;
       requestCameraGlide({
@@ -544,7 +766,7 @@ export function SpatialCanvas() {
         setFollowingPeerId(null);
         const { isDoubleEsc } = commandBus.handleEscapePress();
         if (isDoubleEsc) {
-          setFocusedItem(null);
+          exitOverlaysToGridCap();
           return;
         }
         const st = useOasisStore.getState();
@@ -552,28 +774,13 @@ export function SpatialCanvas() {
           setFocusedItem(st.focusedItemId, 3);
           return;
         }
-        if (st.focusedItemId) {
-          setFocusedItem(null);
-          if (cameraRef.current.scale >= SEMANTIC_ZOOM_THRESHOLDS.LOD3_ENTER) {
-            const cur = cameraRef.current;
-            const targetScale = 2.05;
-            const cx = st.viewport.width / 2;
-            const cy = st.viewport.height / 2;
-            const wx = (cx - cur.x) / cur.scale;
-            const wy = (cy - cur.y) / cur.scale;
-            requestCameraGlide({
-              x: cx - wx * targetScale,
-              y: cy - wy * targetScale,
-              scale: targetScale,
-              source: 'human',
-              durationMs: 320,
-            });
-          }
+        if (st.focusedItemId || st.compareOverlayOpen) {
+          exitOverlaysToGridCap();
           return;
         }
         const cur = cameraRef.current;
         const targetScale =
-          cur.scale > 1.85 ? 1.5 : cur.scale > 1.3 ? 1.0 : Math.max(MIN_SCALE, cur.scale * 0.72);
+          cur.scale > 1.55 ? 1.25 : cur.scale > 1.05 ? 0.92 : Math.max(MIN_SCALE, cur.scale * 0.72);
         const cx = st.viewport.width / 2;
         const cy = st.viewport.height / 2;
         const worldX = (cx - cur.x) / cur.scale;
@@ -603,7 +810,26 @@ export function SpatialCanvas() {
       if (e.key === '=' || e.key === '+') {
         e.preventDefault();
         const cur = cameraRef.current;
-        const nextScale = Math.min(MAX_SCALE, cur.scale * 1.28);
+        const cap = maxGridScaleRef.current;
+        const st = useOasisStore.getState();
+        if (st.focusedItemId && st.focusedLod === 3) {
+          setFocusedItem(st.focusedItemId, 4, 'zoom');
+          return;
+        }
+        if (cur.scale >= cap - 0.02) {
+          const cx = viewport.width / 2;
+          const cy = viewport.height / 2;
+          const wx = (cx - cur.x) / cur.scale;
+          const wy = (cy - cur.y) / cur.scale;
+          if (st.compareTrayIds.length >= 2) {
+            openCompareOverlay();
+          } else {
+            const focal = findFocalRectAtWorldPoint(st.layout, wx, wy);
+            if (focal) setFocusedItem(focal.id, 3, 'zoom');
+          }
+          return;
+        }
+        const nextScale = Math.min(cap, cur.scale * 1.25);
         const cx = viewport.width / 2;
         const cy = viewport.height / 2;
         focalScreenRef.current = { x: cx, y: cy };
@@ -618,8 +844,17 @@ export function SpatialCanvas() {
         });
       } else if (e.key === '-' || e.key === '_') {
         e.preventDefault();
+        const st = useOasisStore.getState();
+        if (st.focusedItemId && st.focusedLod === 4) {
+          setFocusedItem(st.focusedItemId, 3, 'zoom');
+          return;
+        }
+        if (st.focusedItemId || st.compareOverlayOpen) {
+          exitOverlaysToGridCap();
+          return;
+        }
         const cur = cameraRef.current;
-        const nextScale = Math.max(MIN_SCALE, cur.scale / 1.28);
+        const nextScale = Math.max(MIN_SCALE, cur.scale / 1.25);
         const cx = viewport.width / 2;
         const cy = viewport.height / 2;
         focalScreenRef.current = { x: cx, y: cy };
@@ -638,17 +873,20 @@ export function SpatialCanvas() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    exitOverlaysToGridCap,
     focusedLod,
     focusedNeighbors,
     handleShiftNeighbor,
+    openCompareOverlay,
     requestCameraGlide,
     setFocusedItem,
+    setFollowingPeerId,
     viewport.height,
     viewport.width,
   ]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || focusedItemId) return;
+    if (e.button !== 0 || focusedItemId || compareOverlayOpen) return;
     setFollowingPeerId(null);
     commandBus.signalHumanInterrupt();
     glideAnimRef.current = null;
@@ -695,10 +933,12 @@ export function SpatialCanvas() {
   };
 
   const onPointerUp = () => {
+    const wasDragging = dragRef.current.active;
     dragRef.current.active = false;
+    if (wasDragging) scheduleGentleFrameSettle();
   };
 
-  // Click-to-advance: glides smoothly up the 6-stage semantic zoom ladder
+  // Click-to-advance: glides up to the 4-6 card LOD 2B cap, then promotes cleanly to LOD 3 Focus
   const handleCardClick = useCallback(
     (item: TravelItem, rect: LayoutRect) => {
       if (dragRef.current.moved) {
@@ -707,22 +947,13 @@ export function SpatialCanvas() {
       }
 
       const cur = cameraRef.current;
+      const cap = maxGridScaleRef.current;
       const centerX = rect.x + rect.width / 2;
       const centerY = rect.y + rect.height / 2;
 
-      if (cur.scale < 1.35) {
-        // Glide to LOD 2A
-        const targetScale = 1.58;
-        requestCameraGlide({
-          x: viewport.width / 2 - centerX * targetScale,
-          y: viewport.height / 2 - centerY * targetScale,
-          scale: targetScale,
-          source: 'human',
-          durationMs: 380,
-        });
-      } else if (cur.scale < 1.85) {
-        // Glide to LOD 2B
-        const targetScale = 2.08;
+      if (cur.scale < Math.min(1.28, cap * 0.82)) {
+        // Glide to LOD 2A shortlist density
+        const targetScale = Math.min(cap, 1.38);
         requestCameraGlide({
           x: viewport.width / 2 - centerX * targetScale,
           y: viewport.height / 2 - centerY * targetScale,
@@ -730,16 +961,17 @@ export function SpatialCanvas() {
           source: 'human',
           durationMs: 360,
         });
-      } else {
-        // Already at LOD 2B+: promote cleanly into LOD 3 Live Workbench
-        const targetScale = Math.max(cur.scale, 2.65);
+      } else if (cur.scale < cap * 0.94) {
+        // Glide cleanly to the dynamic 4-6 card LOD 2B cap
         requestCameraGlide({
-          x: viewport.width / 2 - centerX * targetScale,
-          y: viewport.height / 2 - centerY * targetScale,
-          scale: targetScale,
+          x: viewport.width / 2 - centerX * cap,
+          y: viewport.height / 2 - centerY * cap,
+          scale: cap,
           source: 'human',
           durationMs: 340,
         });
+      } else {
+        // Already at the 4-6 card LOD 2B cap: promote cleanly into LOD 3 Live Workbench
         setFocusedItem(item.id, 3, 'click');
       }
     },
@@ -856,6 +1088,35 @@ export function SpatialCanvas() {
     viewport.width,
   ]);
 
+  // Visible 4-6 grid candidates for CompareWorkbenchOverlay's Swap Candidate picker
+  const visibleGridCandidates = useMemo(() => {
+    const viewMinX = -camera.x / Math.max(0.01, camera.scale);
+    const viewMinY = -camera.y / Math.max(0.01, camera.scale);
+    const viewMaxX = (viewport.width - camera.x) / Math.max(0.01, camera.scale);
+    const viewMaxY = (viewport.height - camera.y) / Math.max(0.01, camera.scale);
+
+    const matched: Array<{ item: TravelItem; rank: number }> = [];
+    for (const tile of visibleTiles) {
+      for (const rect of tile.items) {
+        if (
+          rect.x + rect.width >= viewMinX &&
+          rect.x <= viewMaxX &&
+          rect.y + rect.height >= viewMinY &&
+          rect.y <= viewMaxY
+        ) {
+          const item = itemsById.get(rect.id);
+          if (item) matched.push({ item, rank: rect.rank });
+        }
+      }
+    }
+    return matched
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, 8)
+      .map((m) => m.item);
+  }, [camera.scale, camera.x, camera.y, itemsById, viewport.height, viewport.width, visibleTiles]);
+
+  const atGridCap = camera.scale >= maxGridScale * 0.92;
+
   const isSpotlightQueryActive =
     searchMode === 'spotlight' && Boolean(parsedIntent && parsedIntent.rawQuery.trim().length > 0);
   const deltaScale = camera.scale / Math.max(0.01, committedScale);
@@ -909,6 +1170,7 @@ export function SpatialCanvas() {
                 rectWidth: rect.width,
                 rectHeight: rect.height,
                 isFocalCard: false,
+                atGridCap,
               });
               const cRank = stageRank(cardStage);
 
@@ -972,13 +1234,18 @@ export function SpatialCanvas() {
                   cameraStage={lodStage}
                   effectiveCostMode={effectiveCostMode}
                   dimmed={isSpotlightQueryActive && !rect.matchesSearch}
-                  isFocalDimmed={Boolean(focusedItemId && focusedItemId !== rect.id)}
+                  isFocalDimmed={Boolean(
+                    (focusedItemId && focusedItemId !== rect.id) || compareOverlayOpen,
+                  )}
                   viewMode={viewMode}
                   isPinned={pinnedIds.has(rect.id)}
                   isWatchlisted={watchlistSet.has(rect.id)}
+                  isInCompareTray={compareTraySet.has(rect.id)}
+                  atGridCap={atGridCap}
                   onCardClick={handleCardClick}
                   onQuickPin={handleQuickPin}
                   onToggleWatchlist={toggleWatchlist}
+                  onToggleCompare={toggleCompareTrayItem}
                   onHoverChange={setHoveredItemId}
                   voteSummarySlot={voteSummarySlot}
                   threadSlot={<CardThreadPanel itemId={item.id} stage={cardStage} />}
@@ -1079,6 +1346,55 @@ export function SpatialCanvas() {
             durationMs: 420,
             arcZoom: true,
           });
+        }}
+      />
+
+      {/* Subtle Radial Progress Elastic Zoom Detent Ring at Cursor */}
+      {zoomDetentProgress > 0.04 && zoomDetentCursor && (
+        <div
+          data-testid="zoom-detent-ring"
+          style={{
+            left: `${zoomDetentCursor.x}px`,
+            top: `${zoomDetentCursor.y}px`,
+          }}
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
+        >
+          <svg width="56" height="56" viewBox="0 0 56 56" className="-rotate-90 drop-shadow-[0_0_14px_rgba(245,158,11,0.55)]">
+            <circle
+              cx="28"
+              cy="28"
+              r="22"
+              fill="rgba(6,7,9,0.65)"
+              stroke="rgba(255,255,255,0.18)"
+              strokeWidth="3.5"
+            />
+            <circle
+              cx="28"
+              cy="28"
+              r="22"
+              fill="none"
+              stroke={zoomDetentLabel?.includes('Compare') ? '#38bdf8' : '#f59e0b'}
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeDasharray={2 * Math.PI * 22}
+              strokeDashoffset={2 * Math.PI * 22 * (1 - zoomDetentProgress)}
+            />
+          </svg>
+          {zoomDetentLabel && (
+            <span className="rounded-full bg-black/85 border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap shadow-lg">
+              Keep zooming → {zoomDetentLabel}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* 2-3 Card Head-to-Head Compare Matrix (LOD 3-Compare) */}
+      <CompareWorkbenchOverlay
+        swapCandidates={visibleGridCandidates}
+        onExitToGrid={exitOverlaysToGridCap}
+        onInspect360={(itemId) => {
+          closeCompareOverlay();
+          setFocusedItem(itemId, 4, 'click');
         }}
       />
 

@@ -19,7 +19,11 @@ export type ReflexActionType =
   | 'SWITCH_ON_TRIP'
   | 'SWITCH_PLANNING'
   | 'SWITCH_ADVISOR'
-  | 'STOP_AGENT';
+  | 'STOP_AGENT'
+  | 'COMPARE_TOP_TWO'
+  | 'COMPARE_SELECTED'
+  | 'EXIT_COMPARE'
+  | 'GRID_CAP';
 
 export interface ReflexMatch {
   matched: boolean;
@@ -43,6 +47,10 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(spotlight\s+mode|switch\s+to\s+spotlight)\b/i, action: 'SPOTLIGHT_MODE' },
   { pattern: /\b(reflow\s+mode|switch\s+to\s+reflow)\b/i, action: 'REFLOW_MODE' },
   { pattern: /\b(on[\s-]trip\s+mode|switch\s+to\s+map|on\s+trip)\b/i, action: 'SWITCH_ON_TRIP' },
+  { pattern: /\b(compare\s+top\s+(?:two|2))\b/i, action: 'COMPARE_TOP_TWO' },
+  { pattern: /\b(compare\s+selected|compare\s+tray|launch\s+compare)\b/i, action: 'COMPARE_SELECTED' },
+  { pattern: /\b(exit\s+compare|close\s+compare|leave\s+compare)\b/i, action: 'EXIT_COMPARE' },
+  { pattern: /\b(grid\s+cap|four\s+to\s+six\s+grid|4\s*[-–]\s*6\s+grid)\b/i, action: 'GRID_CAP' },
   { pattern: /\b(planning\s+mode)\b/i, action: 'SWITCH_PLANNING' },
   { pattern: /\b(advisor\s+mode|advisor\s+pro|backstage)\b/i, action: 'SWITCH_ADVISOR' },
 ];
@@ -104,7 +112,8 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
   const panStep = 380;
 
   const zoomBy = (factor: number) => {
-    const nextScale = Math.max(0.4, Math.min(4.5, cur.scale * factor));
+    const cap = store.maxGridScale;
+    const nextScale = Math.max(0.4, Math.min(cap, cur.scale * factor));
     const cx = vw / 2;
     const cy = vh / 2;
     const wx = (cx - cur.x) / cur.scale;
@@ -118,20 +127,89 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
     });
   };
 
+  const getTopVisiblePair = (): string[] => {
+    const viewMinX = -cur.x / Math.max(0.01, cur.scale);
+    const viewMinY = -cur.y / Math.max(0.01, cur.scale);
+    const viewMaxX = (vw - cur.x) / Math.max(0.01, cur.scale);
+    const viewMaxY = (vh - cur.y) / Math.max(0.01, cur.scale);
+    const visible = Object.values(store.layout.rectsById)
+      .filter(
+        (r) =>
+          r.x + r.width >= viewMinX &&
+          r.x <= viewMaxX &&
+          r.y + r.height >= viewMinY &&
+          r.y <= viewMaxY,
+      )
+      .sort((a, b) => a.rank - b.rank);
+    const pool = visible.length >= 2 ? visible : Object.values(store.layout.rectsById).sort((a, b) => a.rank - b.rank);
+    return pool.slice(0, 2).map((r) => r.id);
+  };
+
   switch (match.action) {
     case 'STOP_AGENT':
       commandBus.signalHumanInterrupt();
       store.clearGuideCallouts();
       break;
     case 'ZOOM_IN':
-      zoomBy(1.42);
+      zoomBy(1.35);
       break;
     case 'ZOOM_OUT':
-      if (store.focusedItemId) {
+      if (store.focusedItemId && store.focusedLod === 4) {
+        store.setFocusedItem(store.focusedItemId, 3);
+      } else if (store.focusedItemId || store.compareOverlayOpen) {
         store.setFocusedItem(null);
+        store.closeCompareOverlay();
+        zoomBy(store.maxGridScale / Math.max(0.01, cur.scale));
       } else {
         zoomBy(0.7);
       }
+      break;
+    case 'COMPARE_TOP_TWO':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        const pair = getTopVisiblePair();
+        if (pair.length >= 2) store.openCompareOverlay(pair);
+      });
+      break;
+    case 'COMPARE_SELECTED':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        const ids = store.compareTrayIds.length >= 2 ? store.compareTrayIds : getTopVisiblePair();
+        if (ids.length >= 2) store.openCompareOverlay(ids);
+      });
+      break;
+    case 'EXIT_COMPARE':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.closeCompareOverlay();
+        const cap = store.maxGridScale;
+        const cx = vw / 2;
+        const cy = vh / 2;
+        const wx = (cx - cur.x) / cur.scale;
+        const wy = (cy - cur.y) / cur.scale;
+        store.requestCameraGlide({
+          x: cx - wx * cap,
+          y: cy - wy * cap,
+          scale: cap,
+          source: 'voice',
+          durationMs: 280,
+        });
+      });
+      break;
+    case 'GRID_CAP':
+      commandBus.dispatch('voice', 'CAMERA_GLIDE', () => {
+        store.setFocusedItem(null);
+        store.closeCompareOverlay();
+        const cap = store.maxGridScale;
+        const cx = vw / 2;
+        const cy = vh / 2;
+        const wx = (cx - cur.x) / cur.scale;
+        const wy = (cy - cur.y) / cur.scale;
+        store.requestCameraGlide({
+          x: cx - wx * cap,
+          y: cy - wy * cap,
+          scale: cap,
+          source: 'voice',
+          durationMs: 320,
+        });
+      });
       break;
     case 'PAN_LEFT':
       store.requestCameraGlide({

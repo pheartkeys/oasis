@@ -213,6 +213,27 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'compare_items',
+    description: 'Open the LOD 3 Head-to-Head Compare Workbench for 2 or 3 travel item IDs.',
+    inputSchema: {
+      type: 'object',
+      required: ['itemIds'],
+      properties: {
+        itemIds: {
+          type: 'array',
+          minItems: 2,
+          maxItems: 3,
+          items: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    name: 'clear_compare',
+    description: 'Close the Head-to-Head Compare Workbench and clear queued compare tray items.',
+    inputSchema: { type: 'object', properties: {} },
+  },
 ];
 
 export interface JsonRpcRequest {

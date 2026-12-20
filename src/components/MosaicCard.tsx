@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Award,
   Bookmark,
   Calendar,
@@ -58,9 +59,12 @@ interface MosaicCardProps {
   viewMode: ViewMode;
   isPinned: boolean;
   isWatchlisted: boolean;
+  isInCompareTray?: boolean;
+  atGridCap?: boolean;
   onCardClick: (item: TravelItem, rect: LayoutRect) => void;
   onQuickPin: (item: TravelItem) => void;
   onToggleWatchlist: (itemId: string) => void;
+  onToggleCompare?: (itemId: string) => void;
   onHoverChange?: (itemId: string | null) => void;
   // Optional multiplayer overlays injected in Phase 3B/3D
   voteSummarySlot?: React.ReactNode;
@@ -207,9 +211,12 @@ export const MosaicCard = React.memo(function MosaicCard({
   viewMode,
   isPinned,
   isWatchlisted,
+  isInCompareTray = false,
+  atGridCap = false,
   onCardClick,
   onQuickPin,
   onToggleWatchlist,
+  onToggleCompare,
   onHoverChange,
   voteSummarySlot,
   threadSlot,
@@ -233,6 +240,7 @@ export const MosaicCard = React.memo(function MosaicCard({
     rectWidth: rect.width,
     rectHeight: rect.height,
     isFocalCard: false,
+    atGridCap,
   });
   const rank = stageRank(cardStage);
   const showLod1 = rank >= 1;
@@ -272,9 +280,11 @@ export const MosaicCard = React.memo(function MosaicCard({
           ? 'opacity-20 saturate-[0.3] border-white/5'
           : isFocalDimmed
             ? 'opacity-45 blur-[2px] border-white/8'
-            : isPinned
-              ? 'opacity-100 border-amber-400/75 shadow-[0_0_0_1px_rgba(251,191,36,0.35)]'
-              : 'opacity-100 border-white/12 hover:border-amber-300/65 hover:shadow-[0_14px_38px_rgba(0,0,0,0.65)]'
+            : isInCompareTray
+              ? 'opacity-100 border-sky-400/85 shadow-[0_0_0_1.5px_rgba(56,189,248,0.45)]'
+              : isPinned
+                ? 'opacity-100 border-amber-400/75 shadow-[0_0_0_1px_rgba(251,191,36,0.35)]'
+                : 'opacity-100 border-white/12 hover:border-amber-300/65 hover:shadow-[0_14px_38px_rgba(0,0,0,0.65)]'
       }`}
     >
       {/* Full-bleed editorial photography */}
@@ -301,112 +311,141 @@ export const MosaicCard = React.memo(function MosaicCard({
         }`}
       />
 
-      {/* TOP BAR (Native 11px-12px screen-space typography) */}
-      <div className="relative z-10 flex items-start justify-between gap-1.5 p-2.5">
-        <div className="flex flex-wrap items-center gap-1 min-w-0">
-          <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium tracking-wide text-zinc-200 backdrop-blur-md border border-white/10">
-            {VERTICAL_LABELS[item.vertical]}
-          </span>
-          {showLod1 && (
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${ringBadge.cls}`}>
-              {ringBadge.label}
-            </span>
-          )}
-          {item.isSocialImport && (
-            <span className="rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-black">
-              {item.sourceAttribution}
-            </span>
-          )}
-          {isPinned && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-black">
-              <Pin className="h-2.5 w-2.5" /> Pinned
-            </span>
-          )}
-          {viewMode === 'on_trip' && (
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                item.specs.onTripStatus === 'Boarding Soon' ||
-                item.specs.onTripStatus === 'Weather Watch'
-                  ? 'bg-amber-500/90 text-black'
-                  : 'bg-emerald-500/85 text-black'
-              }`}
-            >
-              {item.specs.onTripStatus}
-            </span>
-          )}
-          {viewMode === 'advisor_pro' && (
-            <span className="rounded-full bg-violet-500/85 px-2 py-0.5 text-[10px] font-semibold text-white">
-              {item.specs.commissionPct}% Comm
-            </span>
-          )}
-        </div>
+      {/* Card Foreground Flex Column (guarantees top bar and bottom stack never overlap on compact cards) */}
+      <div className="relative z-10 flex h-full w-full flex-col justify-between p-2.5 gap-1.5 min-h-0">
+        {/* TOP GROUP: Badges + Price + Filmstrip */}
+        <div className="flex flex-col gap-1.5 shrink-0">
+          {/* TOP BAR (Native 11px-12px screen-space typography) */}
+          <div className="flex items-start justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
+              <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium tracking-wide text-zinc-200 backdrop-blur-md border border-white/10">
+                {VERTICAL_LABELS[item.vertical]}
+              </span>
+              {showLod1 && (
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${ringBadge.cls}`}>
+                  {ringBadge.label}
+                </span>
+              )}
+              {item.isSocialImport && (
+                <span className="rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-black">
+                  {item.sourceAttribution}
+                </span>
+              )}
+              {isPinned && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-black">
+                  <Pin className="h-2.5 w-2.5" /> Pinned
+                </span>
+              )}
+              {viewMode === 'on_trip' && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    item.specs.onTripStatus === 'Boarding Soon' ||
+                    item.specs.onTripStatus === 'Weather Watch'
+                      ? 'bg-amber-500/90 text-black'
+                      : 'bg-emerald-500/85 text-black'
+                  }`}
+                >
+                  {item.specs.onTripStatus}
+                </span>
+              )}
+              {viewMode === 'advisor_pro' && (
+                <span className="rounded-full bg-violet-500/85 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  {item.specs.commissionPct}% Comm
+                </span>
+              )}
+            </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {/* LOD 1+: 1-Tap Watchlist Toggle */}
-          {showLod1 && (
-            <button
-              type="button"
-              aria-label={isWatchlisted ? `Remove ${item.title} from watchlist` : `Watchlist ${item.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleWatchlist(item.id);
-              }}
-              className={`flex h-6 w-6 items-center justify-center rounded-full backdrop-blur-md border transition cursor-pointer ${
-                isWatchlisted
-                  ? 'bg-amber-400 text-black border-amber-300'
-                  : 'bg-black/60 text-zinc-200 border-white/15 hover:border-amber-300/60'
-              }`}
-            >
-              <Bookmark className={`h-3 w-3 ${isWatchlisted ? 'fill-black' : ''}`} />
-            </button>
-          )}
+            <div className="flex items-center gap-1 shrink-0">
+              {/* LOD 1, 2A, 2B: + Compare Toggle Pill */}
+              {showLod1 && onToggleCompare && (
+                <button
+                  type="button"
+                  aria-label={
+                    isInCompareTray
+                      ? `Remove ${item.title} from compare`
+                      : `Add ${item.title} to compare`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCompare(item.id);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur-md border transition cursor-pointer ${
+                    isInCompareTray
+                      ? 'bg-sky-400 text-black border-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                      : 'bg-black/60 text-zinc-200 border-white/15 hover:border-sky-400/70 hover:text-sky-200'
+                  }`}
+                >
+                  <ArrowLeftRight className="h-2.5 w-2.5" />
+                  <span>{isInCompareTray ? 'Comparing' : '+ Compare'}</span>
+                </button>
+              )}
 
-          {/* Price Pill (LOD 0+) */}
-          <div className="rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold font-mono-tabular text-white backdrop-blur-md border border-white/15">
-            {effectiveCostMode ? '' : '~'}${displayPrice.toLocaleString()}
-            {effectiveCostMode && savings > 0 && (
-              <span className="ml-1 text-[9.5px] text-emerald-300">-${savings}</span>
-            )}
+              {/* LOD 1+: 1-Tap Watchlist Toggle */}
+              {showLod1 && (
+                <button
+                  type="button"
+                  aria-label={isWatchlisted ? `Remove ${item.title} from watchlist` : `Watchlist ${item.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleWatchlist(item.id);
+                  }}
+                  className={`flex h-6 w-6 items-center justify-center rounded-full backdrop-blur-md border transition cursor-pointer ${
+                    isWatchlisted
+                      ? 'bg-amber-400 text-black border-amber-300'
+                      : 'bg-black/60 text-zinc-200 border-white/15 hover:border-amber-300/60'
+                  }`}
+                >
+                  <Bookmark className={`h-3 w-3 ${isWatchlisted ? 'fill-black' : ''}`} />
+                </button>
+              )}
+
+              {/* Price Pill (LOD 0+) */}
+              <div className="rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold font-mono-tabular text-white backdrop-blur-md border border-white/15">
+                {effectiveCostMode ? '' : '~'}${displayPrice.toLocaleString()}
+                {effectiveCostMode && savings > 0 && (
+                  <span className="ml-1 text-[9.5px] text-emerald-300">-${savings}</span>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
 
-      {/* LOD 2A+: Interactive 4-Photo Scrubbable Filmstrip Controls */}
-      {showLod2A && gallery.length > 1 && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative z-10 mx-2.5 flex items-center justify-between gap-1.5"
-        >
-          <div className="flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 backdrop-blur-md border border-white/10">
-            {gallery.slice(0, 4).map((url, idx) => (
+          {/* LOD 2A+: Interactive 4-Photo Scrubbable Filmstrip Controls */}
+          {showLod2A && gallery.length > 1 && heightPx >= 260 && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-1.5"
+            >
+              <div className="flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 backdrop-blur-md border border-white/10">
+                {gallery.slice(0, 4).map((url, idx) => (
+                  <button
+                    key={url}
+                    type="button"
+                    aria-label={`View photo ${idx + 1} of ${item.title}`}
+                    onMouseEnter={() => setPhotoIdx(idx)}
+                    onClick={() => setPhotoIdx(idx)}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      photoIdx === idx ? 'w-5 bg-amber-400' : 'w-2 bg-white/40 hover:bg-white/75'
+                    }`}
+                  />
+                ))}
+                <span className="ml-1 font-mono-tabular text-[9.5px] text-zinc-300">
+                  {photoIdx + 1}/{Math.min(4, gallery.length)}
+                </span>
+              </div>
+
               <button
-                key={url}
                 type="button"
-                aria-label={`View photo ${idx + 1} of ${item.title}`}
-                onMouseEnter={() => setPhotoIdx(idx)}
-                onClick={() => setPhotoIdx(idx)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  photoIdx === idx ? 'w-5 bg-amber-400' : 'w-2 bg-white/40 hover:bg-white/75'
-                }`}
-              />
-            ))}
-            <span className="ml-1 font-mono-tabular text-[9.5px] text-zinc-300">
-              {photoIdx + 1}/{Math.min(4, gallery.length)}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onQuickPin(item)}
-            className="inline-flex items-center gap-1 rounded-full bg-amber-400/90 hover:bg-amber-300 px-2.5 py-0.5 text-[10px] font-semibold text-black shadow-sm transition cursor-pointer"
-          >
-            <Pin className="h-2.5 w-2.5" /> Quick Pin
-          </button>
+                onClick={() => onQuickPin(item)}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-400/90 hover:bg-amber-300 px-2.5 py-0.5 text-[10px] font-semibold text-black shadow-sm transition cursor-pointer"
+              >
+                <Pin className="h-2.5 w-2.5" /> Quick Pin
+              </button>
+            </div>
+          )}
         </div>
-      )}
 
-      {/* BOTTOM PROGRESSIVE CONTENT STACK (Crisp 11px-17px screen-space typography) */}
-      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1.5 p-2.5">
+        {/* BOTTOM PROGRESSIVE CONTENT STACK (Crisp 11px-16px screen-space typography, adaptive to card height) */}
+        <div className="flex flex-col gap-1.5 min-h-0 overflow-hidden">
         {/* LOD 2A+: "Why this tile is big" attribution pill */}
         {showLod2A && (
           <div className="flex items-center justify-between gap-1.5">
@@ -468,7 +507,7 @@ export const MosaicCard = React.memo(function MosaicCard({
         {threadSlot}
 
         {/* LOD 2A+: 2-line editorial summary + Interactive 14-day Date-Flex Sparkline */}
-        {showLod2A && viewMode !== 'on_trip' && (
+        {showLod2A && viewMode !== 'on_trip' && (!showLod2B || heightPx >= 460) && (
           <p className="line-clamp-2 text-[11.5px] leading-snug text-zinc-200/90">
             {item.summary}
           </p>
@@ -486,14 +525,14 @@ export const MosaicCard = React.memo(function MosaicCard({
           </div>
         )}
 
-        {showLod2A && item.dateFlexCurve && (
+        {showLod2A && item.dateFlexCurve && (!showLod2B || heightPx >= 390) && (
           <Interactive14DaySparkline curve={item.dateFlexCurve} basePrice={item.price} />
         )}
 
         {/* LOD 2B: Interactive Mini Vector Map + Dual Valuation Mini-Ledger + Trait Physics Badges */}
         {showLod2B && (
           <div className="space-y-1.5 pt-0.5">
-            {item.miniMap && <InteractiveMiniVectorMap map={item.miniMap} />}
+            {item.miniMap && heightPx >= 430 && <InteractiveMiniVectorMap map={item.miniMap} />}
 
             {/* Dual Valuation Mini-Ledger */}
             <div className="rounded-lg bg-black/65 border border-white/10 px-2.5 py-1.5 text-[10.5px]">
@@ -540,6 +579,7 @@ export const MosaicCard = React.memo(function MosaicCard({
             )}
           </div>
         )}
+        </div>
       </div>
     </article>
   );
@@ -606,6 +646,21 @@ export function FocusedLodOverlay({
     lastX: 0,
     lastY: 0,
   });
+  const focusedOverlayRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = focusedOverlayRef.current;
+    if (!el || !focusedItemId || !focusedLod || !onContinuousZoomWheel) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        onContinuousZoomWheel(e);
+      }
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [focusedItemId, focusedLod, onContinuousZoomWheel]);
 
   useEffect(() => {
     if (!item || !focusedLod) return;
@@ -729,14 +784,6 @@ export function FocusedLodOverlay({
     });
   };
 
-  const handleOverlayWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && onContinuousZoomWheel) {
-      e.preventDefault();
-      e.stopPropagation();
-      onContinuousZoomWheel(e.nativeEvent);
-    }
-  };
-
   // LOD 4: Near-fullscreen 3-Tab Spatial Inspection Deck
   if (focusedLod === 4) {
     const activeHotspot = item.hotspots.find((h) => h.id === activeHotspotId) ?? null;
@@ -744,10 +791,10 @@ export function FocusedLodOverlay({
 
     return (
       <div
+        ref={focusedOverlayRef}
         role="dialog"
         aria-modal="true"
         aria-label={`${item.title} LOD 4 Spatial Inspection Deck`}
-        onWheel={handleOverlayWheel}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 backdrop-blur-2xl p-3 sm:p-5"
         onClick={() => setFocusedItem(item.id, 3)}
       >
@@ -1096,10 +1143,10 @@ export function FocusedLodOverlay({
 
   return (
     <div
+      ref={focusedOverlayRef}
       role="dialog"
       aria-modal="true"
       aria-label={`${item.title} reservation workbench`}
-      onWheel={handleOverlayWheel}
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-xl p-4 sm:p-6 transition-all duration-300"
       onClick={() => setFocusedItem(null)}
     >
@@ -1138,9 +1185,7 @@ export function FocusedLodOverlay({
       <div
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) {
-            handleOverlayWheel(e);
-          } else {
+          if (!(e.ctrlKey || e.metaKey)) {
             e.stopPropagation();
           }
         }}

@@ -3,7 +3,7 @@ import { TRAVEL_CATALOG } from '../data/catalog';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { createDefaultTripDna, validateTripDna } from '../core/tripDna';
-import { stageToNumericLod, type LodStage } from '../utils/lod';
+import { computeMaxGridScale, stageToNumericLod, type LodStage } from '../utils/lod';
 import type {
   AxisKey,
   CalendarBusyWindow,
@@ -47,12 +47,19 @@ interface OasisStoreState {
   items: TravelItem[];
   camera: CameraState;
   committedScale: number;
+  maxGridScale: number;
   viewport: { width: number; height: number };
   lod: LodLevel;
   lodStage: LodStage;
   watchlistIds: string[];
   hoveredItemId: string | null;
   focusSource: 'click' | 'zoom' | 'mcp' | null;
+  compareTrayIds: string[];
+  compareItemIds: string[];
+  compareOverlayOpen: boolean;
+  zoomDetentProgress: number;
+  zoomDetentLabel: string | null;
+  zoomDetentCursor: { x: number; y: number } | null;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -82,11 +89,22 @@ interface OasisStoreState {
   // Actions
   setCamera: (camera: CameraState) => void;
   setCommittedScale: (scale: number) => void;
+  setMaxGridScale: (scale: number) => void;
   setViewport: (width: number, height: number) => void;
   setLod: (lod: LodLevel) => void;
   setLodStage: (stage: LodStage) => void;
   toggleWatchlist: (itemId: string) => void;
   setHoveredItemId: (itemId: string | null) => void;
+  toggleCompareTrayItem: (itemId: string) => void;
+  openCompareOverlay: (itemIds?: string[]) => void;
+  closeCompareOverlay: () => void;
+  swapCompareItem: (oldId: string, newId: string) => void;
+  clearCompareTray: () => void;
+  setZoomDetent: (
+    progress: number,
+    label: string | null,
+    cursor?: { x: number; y: number } | null,
+  ) => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -188,6 +206,19 @@ function computeInitialCamera(layout: TreemapLayoutResult): CameraState {
   };
 }
 
+const INITIAL_CAMERA = computeInitialCamera(INITIAL_LAYOUT);
+const INITIAL_VW = typeof window !== 'undefined' ? window.innerWidth : 1440;
+const INITIAL_VH = typeof window !== 'undefined' ? window.innerHeight : 900;
+const INITIAL_MAX_GRID_SCALE = computeMaxGridScale(
+  INITIAL_VW,
+  INITIAL_VH,
+  {
+    x: (INITIAL_VW / 2 - INITIAL_CAMERA.x) / INITIAL_CAMERA.scale,
+    y: (INITIAL_VH / 2 - INITIAL_CAMERA.y) / INITIAL_CAMERA.scale,
+  },
+  INITIAL_LAYOUT.rectsById,
+);
+
 let glideNonceCounter = 1;
 
 export const useOasisStore = create<OasisStoreState>((set, get) => ({
@@ -199,17 +230,24 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   providerHubOpen: false,
   loyaltyModalOpen: false,
   items: TRAVEL_CATALOG,
-  camera: computeInitialCamera(INITIAL_LAYOUT),
+  camera: INITIAL_CAMERA,
   committedScale: 0.92,
+  maxGridScale: INITIAL_MAX_GRID_SCALE,
   viewport: {
-    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
-    height: typeof window !== 'undefined' ? window.innerHeight : 900,
+    width: INITIAL_VW,
+    height: INITIAL_VH,
   },
   lod: 1,
   lodStage: 'LOD 1',
   watchlistIds: ['hero-alaskan-glacier-cruise', 'mvc-maui-ocean-club'],
   hoveredItemId: null,
   focusSource: null,
+  compareTrayIds: [],
+  compareItemIds: [],
+  compareOverlayOpen: false,
+  zoomDetentProgress: 0,
+  zoomDetentLabel: null,
+  zoomDetentCursor: null,
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -238,6 +276,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
 
   setCamera: (camera) => set({ camera }),
   setCommittedScale: (committedScale) => set({ committedScale }),
+  setMaxGridScale: (maxGridScale) => set({ maxGridScale }),
   setViewport: (width, height) => set({ viewport: { width, height } }),
   setLod: (lod) => set({ lod }),
   setLodStage: (lodStage) => set({ lodStage, lod: stageToNumericLod(lodStage) }),
@@ -248,6 +287,79 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
         : [...state.watchlistIds, itemId],
     })),
   setHoveredItemId: (hoveredItemId) => set({ hoveredItemId }),
+
+  toggleCompareTrayItem: (itemId) =>
+    set((state) => {
+      if (state.compareTrayIds.includes(itemId)) {
+        const nextTray = state.compareTrayIds.filter((id) => id !== itemId);
+        return {
+          compareTrayIds: nextTray,
+          compareItemIds: state.compareOverlayOpen ? nextTray : state.compareItemIds,
+          compareOverlayOpen: state.compareOverlayOpen && nextTray.length >= 2,
+        };
+      }
+      const nextTray =
+        state.compareTrayIds.length >= 3
+          ? [...state.compareTrayIds.slice(1), itemId]
+          : [...state.compareTrayIds, itemId];
+      return { compareTrayIds: nextTray };
+    }),
+
+  openCompareOverlay: (itemIds) =>
+    set((state) => {
+      const unique = Array.from(
+        new Set(itemIds && itemIds.length >= 2 ? itemIds : state.compareTrayIds),
+      ).slice(0, 3);
+      if (unique.length < 2) return state;
+      return {
+        compareItemIds: unique,
+        compareOverlayOpen: true,
+        focusedItemId: null,
+        focusedLod: null,
+        focusSource: null,
+        zoomDetentProgress: 0,
+        zoomDetentLabel: null,
+        zoomDetentCursor: null,
+      };
+    }),
+
+  closeCompareOverlay: () =>
+    set({
+      compareOverlayOpen: false,
+      zoomDetentProgress: 0,
+      zoomDetentLabel: null,
+      zoomDetentCursor: null,
+    }),
+
+  swapCompareItem: (oldId, newId) =>
+    set((state) => {
+      if (!newId || oldId === newId || state.compareItemIds.includes(newId)) return state;
+      const nextCompare = state.compareItemIds.map((id) => (id === oldId ? newId : id));
+      const nextTray = state.compareTrayIds.includes(oldId)
+        ? state.compareTrayIds.map((id) => (id === oldId ? newId : id))
+        : state.compareTrayIds;
+      return {
+        compareItemIds: nextCompare,
+        compareTrayIds: nextTray,
+      };
+    }),
+
+  clearCompareTray: () =>
+    set({
+      compareTrayIds: [],
+      compareItemIds: [],
+      compareOverlayOpen: false,
+      zoomDetentProgress: 0,
+      zoomDetentLabel: null,
+      zoomDetentCursor: null,
+    }),
+
+  setZoomDetent: (zoomDetentProgress, zoomDetentLabel, cursor) =>
+    set({
+      zoomDetentProgress: Math.max(0, Math.min(1, zoomDetentProgress)),
+      zoomDetentLabel,
+      zoomDetentCursor: cursor === undefined ? null : cursor,
+    }),
 
   requestCameraGlide: (glide) =>
     set({
@@ -736,11 +848,15 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   setScopedRegion: (scopedRegion) => set({ scopedRegion }),
 
   setFocusedItem: (focusedItemId, lod, source) =>
-    set({
+    set((state) => ({
       focusedItemId,
       focusedLod: focusedItemId ? (lod ?? 3) : null,
       focusSource: focusedItemId ? (source ?? 'click') : null,
-    }),
+      compareOverlayOpen: focusedItemId ? false : state.compareOverlayOpen,
+      zoomDetentProgress: 0,
+      zoomDetentLabel: null,
+      zoomDetentCursor: null,
+    })),
 
   setViewMode: (viewMode) => set({ viewMode }),
 
