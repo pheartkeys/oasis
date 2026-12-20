@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { useOasisStore } from '../store/oasisStore';
 import {
+  delegateExecutionPlan,
+  useModelGovernanceStore,
+  type GovernanceTask,
+} from '../intelligence/modelGovernanceEngine';
+import {
   classifyObjectiveToTier,
   DEFAULT_MODEL_CAPABILITIES,
   evaluateConfidenceCascade,
@@ -96,7 +101,11 @@ export function ProviderHubModal() {
   const [apiKeyName, setApiKeyName] = useState('ANTHROPIC_API_KEY');
   const [apiKeyVal, setApiKeyVal] = useState('');
   const [savedKeyNames, setSavedKeyNames] = useState<string[]>([]);
-  const [hubTab, setHubTab] = useState<'accounts' | 'matrix' | 'diagnostics'>('accounts');
+  const [hubTab, setHubTab] = useState<'accounts' | 'matrix' | 'governance' | 'diagnostics'>('accounts');
+  const governanceTraces = useModelGovernanceStore((s) => s.recentTraces);
+  const [govTask, setGovTask] = useState<GovernanceTask>('arbitrage_solve');
+  const [govFrontierPct, setGovFrontierPct] = useState<number>(84);
+  const [govCrisis, setGovCrisis] = useState<boolean>(false);
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagResult, setDiagResult] = useState<{
     checkedAt: number;
@@ -281,7 +290,19 @@ export function ProviderHubModal() {
                     : 'text-zinc-300 hover:text-white'
                 }`}
               >
-                Objective Matrix (0/X/Y/Z)
+                Objective Matrix
+              </button>
+              <button
+                type="button"
+                data-testid="provider-hub-tab-governance"
+                onClick={() => setHubTab('governance')}
+                className={`rounded-full px-3 py-1 font-medium transition cursor-pointer ${
+                  hubTab === 'governance'
+                    ? 'bg-amber-400 text-black font-semibold'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                4-Stage Governance
               </button>
               <button
                 type="button"
@@ -308,6 +329,143 @@ export function ProviderHubModal() {
         </div>
 
         <div className="oasis-scroll flex-1 overflow-y-auto p-6 space-y-6">
+          {hubTab === 'governance' && (
+            <div data-testid="governance-inspector-panel" className="space-y-4 text-xs">
+              <div className="rounded-2xl border border-amber-400/35 bg-white/[0.03] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-white">
+                      4-Stage Model Governance Inspector (Select · Configure · Allocate · Delegate)
+                    </div>
+                    <div className="text-[10.5px] text-zinc-400">
+                      Conditioned on Task × Target × Objective × 7 User Archetypes × Trip Context × Opportunity Value
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="run-governance-sim-btn"
+                    onClick={() =>
+                      void delegateExecutionPlan(
+                        {
+                          task: govTask,
+                          targetSurface: govCrisis ? 'mission_control' : 'omni_composer_inline',
+                          objective:
+                            govTask === 'dom_distill' || govTask === 'pnr_gds_decode'
+                              ? 'strict_schema'
+                              : govTask === 'spatial_steer'
+                                ? 'latency_first'
+                                : 'max_constraint_accuracy',
+                          archetype: 'vo_ts_vc_member',
+                          tripContext: {
+                            tripId: 'active-trip',
+                            tripDna,
+                            hasPartnerOverlays: (tripDna.partnerOverlays?.length ?? 0) > 0,
+                          },
+                          opportunity: {
+                            dollarSavingsUsd: govCrisis ? 620 : 120,
+                            isDisruptionCrisis: govCrisis,
+                            urgencyScore: govCrisis ? 0.95 : 0.4,
+                          },
+                        },
+                        {
+                          pool: {
+                            frontierRemainingPct: govFrontierPct,
+                            fastRemainingPct: 90,
+                            extractRemainingPct: 94,
+                          },
+                        },
+                      )
+                    }
+                    className="rounded-full bg-amber-400 hover:bg-amber-300 px-3 py-1 text-[11px] font-bold text-black cursor-pointer"
+                  >
+                    Run 4-Stage DAG Trace
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="space-y-1 text-[10.5px] text-zinc-400">
+                    <span>Task Dimension</span>
+                    <select
+                      value={govTask}
+                      onChange={(e) => setGovTask(e.target.value as GovernanceTask)}
+                      className="w-full rounded-lg bg-black/50 border border-white/15 px-2 py-1 text-zinc-100"
+                    >
+                      <option value="arbitrage_solve">arbitrage_solve (Multi-Model DAG)</option>
+                      <option value="group_mediation">group_mediation (Multi-Model DAG)</option>
+                      <option value="audible_recovery">audible_recovery (Dual-Track)</option>
+                      <option value="vision_media_parse">vision_media_parse (Tier X)</option>
+                      <option value="pnr_gds_decode">pnr_gds_decode (Tier X)</option>
+                      <option value="spatial_steer">spatial_steer (Tier Y)</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[10.5px] text-zinc-400">
+                    <span>Frontier Pool Remaining ({govFrontierPct}%)</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      value={govFrontierPct}
+                      onChange={(e) => setGovFrontierPct(Number(e.target.value))}
+                      className="w-full accent-amber-400"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 pt-4 text-[11px] text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={govCrisis}
+                      onChange={(e) => setGovCrisis(e.target.checked)}
+                      className="accent-amber-400"
+                    />
+                    <span>Crisis Audible / High-Value Cliff</span>
+                  </label>
+                </div>
+              </div>
+
+              {governanceTraces.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-black/30 p-6 text-center text-zinc-400">
+                  Run a simulation above or submit a compound prompt in Omni-Composer to inspect live 4-stage DAG traces.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {governanceTraces.slice(0, 4).map((tr) => (
+                    <div
+                      key={tr.traceId}
+                      className="rounded-2xl border border-white/12 bg-black/45 p-3.5 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-amber-300">
+                          {tr.topology} · {tr.allocation.approvedTier} ({tr.allocation.allocatedModelId})
+                        </span>
+                        <span className="font-mono-tabular text-[10px] text-zinc-400">
+                          Budget: {tr.allocation.tokenBudget.toLocaleString()} tok · Temp {tr.config.temperature} · Effort {tr.config.thinkingEffort}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-zinc-300">
+                        <strong>Configure:</strong> {tr.config.contextSlice} · {tr.config.archetypeFraming}
+                      </div>
+                      <div className="text-[10.5px] text-emerald-300">
+                        <strong>Allocate:</strong> {tr.allocation.reason}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
+                        {tr.nodes.map((n) => (
+                          <div
+                            key={n.nodeId}
+                            className="rounded-xl border border-white/10 bg-white/[0.04] p-2 text-[10px]"
+                          >
+                            <div className="font-semibold text-white">{n.label}</div>
+                            <div className="text-zinc-400">
+                              {n.modelId} · {n.status} ({n.latencyMs}ms)
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {hubTab === 'diagnostics' && (
             <div data-testid="live-diagnostics-panel" className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/10 p-4">

@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ContextSliceMode } from '../../src/intelligence/objectiveMatrix';
+import { getArchetypeProfile } from '../../src/intelligence/archetypeRegistry';
+import type { UserArchetypeId } from '../../src/types/archetypes';
 import type { TripDnaState, TripTrait } from '../../src/types/oasis';
 
 export const TRAIT_MODULE_MAP: Record<TripTrait, string> = {
@@ -72,8 +74,12 @@ export function assembleOasisSkillPrompt(
   tripDna: TripDnaState,
   skillsRoot = resolveSkillsRoot(),
   contextSlice: ContextSliceMode = 'full_skill_and_traits',
+  archetypeId?: UserArchetypeId,
 ): AssembledSkillBundle {
   const effectiveSkillsRoot = resolveSkillsRoot(skillsRoot);
+  const archetypeHeader = archetypeId
+    ? `<!-- Archetype Framing: ${getArchetypeProfile(archetypeId).label} (${getArchetypeProfile(archetypeId).privacyBoundary}) -->\n`
+    : '';
   const allOptionalModules = [
     ...Object.values(TRAIT_MODULE_MAP),
     ...Object.values(PARTNER_MODULE_MAP).flat(),
@@ -159,7 +165,7 @@ export function assembleOasisSkillPrompt(
 
   const unloadedModules = uniqueOptional.filter((m) => !loadedModules.includes(m));
 
-  const assembledPrompt = sections.join('');
+  const assembledPrompt = `${archetypeHeader}${sections.join('')}`;
   return {
     loadedModules,
     unloadedModules,

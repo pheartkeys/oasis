@@ -173,3 +173,44 @@ export function selectPooledAccount(params: {
     reason: `No usable accounts on ${params.primaryProvider} or backup models`,
   };
 }
+
+/**
+ * Phase 6C Opportunity- & Archetype-Weighted Frontier Quota Reserve Guard:
+ * Protects a 20% Tier Z frontier reserve for high-urgency opportunities
+ * (crisis_triage Audibles, >=500 expiring Abound points, $400+ savings, or live Closing Rooms).
+ */
+export function evaluateFrontierReservePolicy(params: {
+  frontierRemainingPct: number;
+  isHighUrgencyOpportunity: boolean;
+  requestedTier: 'tier_0_reflex_zero' | 'tier_x_gem2_jev_extract' | 'tier_y_small_fast' | 'tier_z_frontier_reasoning';
+}): {
+  approvedTier: 'tier_0_reflex_zero' | 'tier_x_gem2_jev_extract' | 'tier_y_small_fast' | 'tier_z_frontier_reasoning';
+  reserveProtected: boolean;
+  downgraded: boolean;
+  reason: string;
+} {
+  if (params.requestedTier !== 'tier_z_frontier_reasoning') {
+    return {
+      approvedTier: params.requestedTier,
+      reserveProtected: false,
+      downgraded: false,
+      reason: 'Non-frontier tier unaffected by 20% frontier reserve.',
+    };
+  }
+  if (params.frontierRemainingPct < 25 && !params.isHighUrgencyOpportunity) {
+    return {
+      approvedTier: 'tier_y_small_fast',
+      reserveProtected: true,
+      downgraded: true,
+      reason: `Frontier headroom ${params.frontierRemainingPct}% < 25%; downgraded low-ROI task to Tier Y to protect 20% crisis reserve.`,
+    };
+  }
+  return {
+    approvedTier: 'tier_z_frontier_reasoning',
+    reserveProtected: params.frontierRemainingPct <= 20,
+    downgraded: false,
+    reason: params.isHighUrgencyOpportunity
+      ? 'High-urgency opportunity cleared for frontier execution.'
+      : 'Frontier pool headroom healthy (>=25%).',
+  };
+}

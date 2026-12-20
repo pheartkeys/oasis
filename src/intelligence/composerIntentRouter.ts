@@ -1,5 +1,8 @@
 import { parse4DSearchIntent } from '../core/intentParser';
 import {
+  delegateExecutionPlan,
+} from './modelGovernanceEngine';
+import {
   classifyObjectiveToTier,
   type ObjectiveTier,
 } from '../intelligence/objectiveMatrix';
@@ -409,6 +412,30 @@ export async function executeOmniComposerInput(params: {
         ]
       : undefined,
   });
+
+  // Record full 4-Stage Governance trace (Select -> Configure -> Allocate -> Delegate) for ProviderHubModal
+  await delegateExecutionPlan(
+    {
+      task: 'arbitrage_solve',
+      targetSurface: 'omni_composer_inline',
+      objective: 'max_constraint_accuracy',
+      archetype: useWorkspaceStore.getState().activeArchetype,
+      tripContext: {
+        tripId: activeTripId,
+        tripDna: oasis.tripDna,
+        hasPartnerOverlays: (oasis.tripDna.partnerOverlays?.length ?? 0) > 0,
+      },
+      opportunity: {
+        dollarSavingsUsd: 450,
+        urgencyScore: 0.72,
+      },
+      promptPreview: clean.slice(0, 120),
+    },
+    {
+      topologyOverride: 'multi_model_dag',
+      targetCardItemId: winner?.id,
+    },
+  );
 
   useMessengerStore.getState().setDrawerOpen(true);
 
