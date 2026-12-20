@@ -23,8 +23,18 @@ import {
   X,
 } from 'lucide-react';
 import { VERTICAL_LABELS } from '../data/catalog';
+import { bookingGateway } from '../services/bookingGateway';
+import { computeVillaSplitStayArbitrage } from '../services/splitStayArbitrage';
 import { useOasisStore } from '../store/oasisStore';
-import type { LayoutRect, LodLevel, TravelItem, ViewMode } from '../types/oasis';
+import type { LiveOfferHydrationResult } from '../../electron/travel/duffelAdapter';
+import type {
+  AboundTier,
+  LayoutRect,
+  LodLevel,
+  TravelItem,
+  ViewMode,
+  VillaLayoutType,
+} from '../types/oasis';
 
 interface MosaicCardProps {
   item: TravelItem;
@@ -274,6 +284,7 @@ export function FocusedLodOverlay() {
   const items = useOasisStore((s) => s.items);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
   const viewMode = useOasisStore((s) => s.viewMode);
+  const tripDna = useOasisStore((s) => s.tripDna);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const pinToTrip = useOasisStore((s) => s.pinToTrip);
   const setScopedRegion = useOasisStore((s) => s.setScopedRegion);
@@ -290,7 +301,13 @@ export function FocusedLodOverlay() {
   const [checkIn, setCheckIn] = useState('2027-03-14');
   const [checkOut, setCheckOut] = useState('2027-03-19');
   const [refundable, setRefundable] = useState(true);
-  const [rateVerified, setRateVerified] = useState(false);
+  const [liveOffer, setLiveOffer] = useState<LiveOfferHydrationResult | null>(null);
+  const [holdRemainingSec, setHoldRemainingSec] = useState(899);
+  const [selectedVillaLayout, setSelectedVillaLayout] = useState<VillaLayoutType>('1BR');
+  const [selectedSplitOption, setSelectedSplitOption] = useState<
+    'pure_club_points' | 'same_resort_cash_bridge' | 'bonvoy_weekend_bridge'
+  >('same_resort_cash_bridge');
+  const [selectedBaggagePrice, setSelectedBaggagePrice] = useState(0);
 
   // LOD 4 Panorama State
   const [yawPct, setYawPct] = useState(50);
@@ -304,26 +321,68 @@ export function FocusedLodOverlay() {
   });
 
   useEffect(() => {
-    if (!item) return;
+    if (!item || !focusedLod) return;
     setSelectedTierIdx(0);
-    setRateVerified(false);
+    setLiveOffer(null);
+    setHoldRemainingSec(899);
+    setSelectedBaggagePrice(0);
     setActiveHotspotId(item.hotspots[0]?.id ?? null);
-    // Simulate live GDS/NDC rate verification triggered ONLY when entering LOD 3+
-    const timer = window.setTimeout(() => setRateVerified(true), 420);
-    return () => window.clearTimeout(timer);
-  }, [item?.id]);
+
+    // Strictly LOD 3+ live hydration with AbortController cancellation on zoom-out
+    const controller = new AbortController();
+    void bookingGateway
+      .hydrateLiveOffers(item, focusedLod, { signal: controller.signal, simulatedLatencyMs: 260 })
+      .then((res) => {
+        if (res && !controller.signal.aborted) {
+          setLiveOffer(res);
+          setHoldRemainingSec(Math.max(0, Math.floor((res.holdExpiresAt - Date.now()) / 1000)));
+        }
+      })
+      .catch(() => {
+        // Ignored on AbortError during zoom-out
+      });
+
+    return () => controller.abort();
+  }, [item?.id, focusedLod]);
+
+  useEffect(() => {
+    if (!liveOffer) return;
+    const t = window.setInterval(() => {
+      setHoldRemainingSec((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [liveOffer]);
 
   if (!item || !focusedLod) return null;
 
+  const rateVerified = Boolean(liveOffer);
+  const formatHold = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+  const aboundOverlay = tripDna.partnerOverlays?.find((o) => o.overlayId === 'partner:mvc_abound');
+  const memberTier = (aboundOverlay?.memberTier as AboundTier | undefined) ?? 'Executive';
+  const showVillaArbitrage = Boolean(
+    item.aboundVilla &&
+      (tripDna.activeTraits.includes('vacation_ownership') || Boolean(aboundOverlay) || item.ring === 1),
+  );
+  const layoutMultiplier =
+    selectedVillaLayout === 'Studio' ? 0.72 : selectedVillaLayout === '2BR Lock-Off' ? 1.35 : 1.0;
+  const splitOptions = showVillaArbitrage
+    ? computeVillaSplitStayArbitrage(item, memberTier, layoutMultiplier)
+    : [];
+  const activeSplit = splitOptions.find((o) => o.id === selectedSplitOption) ?? splitOptions[0];
+
   const tier = item.liveInventory.tiers[selectedTierIdx] ?? item.liveInventory.tiers[0];
-  const baseUnitPrice = (effectiveCostMode ? item.effectiveCost : item.price) + tier.priceDelta;
+  const baseUnitPrice = (effectiveCostMode ? item.effectiveCost : item.price) + tier.priceDelta + selectedBaggagePrice;
   const refundableFee =
     refundable && item.liveInventory.refundableAvailable
       ? Math.round((baseUnitPrice * item.liveInventory.refundableSurchargePct) / 100)
       : 0;
-  const liveTotal = baseUnitPrice + refundableFee;
-  const rawTotal = item.price + tier.priceDelta + refundableFee;
-  const effectiveTotal = item.effectiveCost + tier.priceDelta + refundableFee;
+  const liveTotal = activeSplit ? activeSplit.outOfPocketCash : baseUnitPrice + refundableFee;
+  const rawTotal = item.price + tier.priceDelta + selectedBaggagePrice + refundableFee;
+  const effectiveTotal = activeSplit
+    ? activeSplit.outOfPocketCash
+    : item.effectiveCost + tier.priceDelta + selectedBaggagePrice + refundableFee;
   const advisorCommission = Math.round((rawTotal * item.specs.commissionPct) / 100);
 
   const handlePinOrReserve = (openCheckoutNotice: boolean) => {
@@ -334,7 +393,7 @@ export function FocusedLodOverlay() {
       location: item.location,
       region: item.region,
       imageUrl: item.imageUrl,
-      tierName: tier.name,
+      tierName: activeSplit ? `${selectedVillaLayout} · ${activeSplit.title.split('·')[1]?.trim() ?? tier.name}` : tier.name,
       adults,
       children,
       checkIn,
@@ -342,6 +401,9 @@ export function FocusedLodOverlay() {
       refundable,
       price: rawTotal,
       effectiveCost: effectiveTotal,
+      splitStayOption: activeSplit?.id,
+      clubPointsUsed: activeSplit?.clubPointsRequired,
+      bonvoyPointsUsed: activeSplit?.bonvoyPointsRequired,
     });
     pushNotification({
       title: openCheckoutNotice ? 'Offer Staged in Trip Dock' : 'Pinned to Trip Dock',
@@ -657,7 +719,7 @@ export function FocusedLodOverlay() {
                   />
                   <span className="text-[11px] font-medium text-zinc-300">
                     {rateVerified
-                      ? `Live GDS/NDC Rate Verified · ${tier.remaining} left`
+                      ? `Live Rate Verified · Hold ${formatHold(holdRemainingSec)} (${liveOffer?.source === 'duffel_v2' ? 'Duffel v2' : 'Live Sandbox'})`
                       : 'Hydrating live supplier offer (LOD 3+ gate)...'}
                   </span>
                 </div>
@@ -685,6 +747,94 @@ export function FocusedLodOverlay() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {/* Polymorphic LOD 3 Widget: MVC Abound Sun-Thu Arbitrage & Split-Stay Switcher */}
+            {showVillaArbitrage && item.aboundVilla && (
+              <div className="rounded-xl bg-amber-400/10 border border-amber-400/35 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-amber-200">
+                    Abound Sun–Thu Split-Stay Arbitrage ({memberTier.replace('_', ' ')})
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {item.aboundVilla.villaLayouts.map((vl) => (
+                      <button
+                        key={vl}
+                        type="button"
+                        onClick={() => setSelectedVillaLayout(vl)}
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                          selectedVillaLayout === vl
+                            ? 'bg-amber-400 text-black'
+                            : 'bg-black/40 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {vl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {splitOptions.map((opt) => {
+                    const active = opt.id === selectedSplitOption;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSelectedSplitOption(opt.id)}
+                        className={`w-full rounded-lg p-2 text-left border transition cursor-pointer ${
+                          active
+                            ? 'bg-black/70 border-amber-400 text-white'
+                            : 'bg-black/35 border-white/10 text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                          <span>{opt.title}</span>
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] text-emerald-300">
+                            {opt.highlightBadge}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-zinc-400">{opt.subtitle}</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-tabular text-[10.5px]">
+                          <span className="text-amber-300">
+                            {opt.clubPointsRequired.toLocaleString()} Club pts
+                          </span>
+                          {opt.bonvoyPointsRequired > 0 && (
+                            <span className="text-sky-300">
+                              + {opt.bonvoyPointsRequired.toLocaleString()} Bonvoy pts
+                            </span>
+                          )}
+                          <span className="text-emerald-300">
+                            ${opt.outOfPocketCash.toLocaleString()} cash/tax
+                          </span>
+                          <span className="text-zinc-500">
+                            (Maint. eq. ${opt.maintenanceOpportunityCost.toLocaleString()})
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Vertical-Specific Baggage Options (Private Jet / Cruise) */}
+            {liveOffer?.baggageOptions && liveOffer.baggageOptions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {liveOffer.baggageOptions.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSelectedBaggagePrice(b.price)}
+                    className={`rounded-lg px-2.5 py-1 text-[10.5px] border cursor-pointer ${
+                      selectedBaggagePrice === b.price
+                        ? 'bg-amber-400/20 border-amber-400 text-amber-200'
+                        : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {b.label} {b.price > 0 ? `(+$${b.price})` : '(Free)'}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Room / Cabin / Aircraft Tier Selector */}
             <div className="space-y-2">

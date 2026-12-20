@@ -9,6 +9,8 @@ import { detectAllDrivers } from './ai/drivers';
 import { OasisPipelineRouter, type PipelineRole } from './ai/pipelineRouter';
 import { OasisSecretVault } from './ai/secretStorage';
 import type { PoolStrategy } from './ai/accountPool';
+import { DuffelV2Adapter } from './travel/duffelAdapter';
+import { TRAVEL_CATALOG_BY_ID } from '../src/data/catalog';
 import type {
   PersistedTravelerProfile,
   PersistedTripRoomRecord,
@@ -165,6 +167,14 @@ function registerIpcHandlers(
   ipcMain.handle('oasis:ai:classifyTripDna', (_e, query: string, currentDna: TripDnaState) =>
     pipelineRouter.classifyTripDna(query, currentDna),
   );
+
+  // Phase 2C Two-Tier Live Offer Gateway (Duffel API v2 + Sandbox fallback)
+  const duffelAdapter = new DuffelV2Adapter(() => secretVault.getSecret('DUFFEL_ACCESS_TOKEN'));
+  ipcMain.handle('oasis:travel:hydrateLiveOffer', (_e, itemId: string) => {
+    const item = TRAVEL_CATALOG_BY_ID[itemId];
+    if (!item) return null;
+    return duffelAdapter.hydrateOffer(item);
+  });
 
   ipcMain.on(
     'oasis:mcp:result',

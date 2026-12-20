@@ -1,23 +1,34 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Briefcase,
   CheckCircle2,
   Clock,
   Compass,
   CreditCard,
   Lock,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { VERTICAL_LABELS } from '../data/catalog';
+import {
+  executeAtomicMultiSegmentIssue,
+  revalidateAndHoldSegments,
+  tokenizePaymentIsolated,
+  type AtomicIssueResult,
+  type PciPaymentToken,
+  type RevalidatedSegmentHold,
+} from '../services/orderOrchestrator';
 import { useOasisStore } from '../store/oasisStore';
 
 export function TripDock() {
   const tripDock = useOasisStore((s) => s.tripDock);
   const tripDockOpen = useOasisStore((s) => s.tripDockOpen);
   const scopedRegion = useOasisStore((s) => s.scopedRegion);
+  const calendarBusyWindows = useOasisStore((s) => s.calendarBusyWindows);
   const setTripDockOpen = useOasisStore((s) => s.setTripDockOpen);
   const unpinFromTrip = useOasisStore((s) => s.unpinFromTrip);
   const confirmAllTripSegments = useOasisStore((s) => s.confirmAllTripSegments);
@@ -26,10 +37,15 @@ export function TripDock() {
   const pushNotification = useOasisStore((s) => s.pushNotification);
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [checkoutStage, setCheckoutStage] = useState<'validating' | 'held' | 'confirmed'>(
-    'validating',
-  );
+  const [checkoutStage, setCheckoutStage] = useState<
+    'validating' | 'held' | 'confirmed' | 'rolled_back'
+  >('validating');
+  const [holds, setHolds] = useState<RevalidatedSegmentHold[]>([]);
   const [holdSeconds, setHoldSeconds] = useState(899);
+  const [paymentToken, setPaymentToken] = useState<PciPaymentToken | null>(null);
+  const [humanConfirmed, setHumanConfirmed] = useState(false);
+  const [simulatePartialFailure, setSimulatePartialFailure] = useState(false);
+  const [issueResult, setIssueResult] = useState<AtomicIssueResult | null>(null);
 
   const rawTotal = tripDock.reduce((acc, s) => acc + s.price, 0);
   const effectiveTotal = tripDock.reduce((acc, s) => acc + s.effectiveCost, 0);
@@ -39,9 +55,25 @@ export function TripDock() {
     if (!checkoutOpen) return;
     setCheckoutStage('validating');
     setHoldSeconds(899);
-    const t = window.setTimeout(() => setCheckoutStage('held'), 850);
+    setHumanConfirmed(false);
+    setIssueResult(null);
+
+    const t = window.setTimeout(() => {
+      void revalidateAndHoldSegments(tripDock).then((res) => {
+        setHolds(res);
+        setPaymentToken(
+          tokenizePaymentIsolated({
+            cardNumber: '4242424242424242',
+            expiry: '09/29',
+            cvv: '842',
+          }),
+        );
+        setCheckoutStage('held');
+      });
+    }, 520);
+
     return () => window.clearTimeout(t);
-  }, [checkoutOpen]);
+  }, [checkoutOpen, tripDock]);
 
   useEffect(() => {
     if (!checkoutOpen || checkoutStage !== 'held') return;
@@ -57,22 +89,43 @@ export function TripDock() {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const handleAtomicCheckout = () => {
-    confirmAllTripSegments();
-    setCheckoutStage('confirmed');
-    pushNotification({
-      title: 'Atomic Multi-Segment Booking Issued',
-      body: `${tripDock.length} segment(s) ticketed with PNR rollback protection & Price-Drop watchers active.`,
-      channel: 'system',
+  const handleAtomicCheckout = async () => {
+    if (!paymentToken || !humanConfirmed) return;
+    const res = await executeAtomicMultiSegmentIssue({
+      holds,
+      paymentToken,
+      humanConfirmed,
+      simulatePartialFailure,
     });
+    setIssueResult(res);
+
+    if (res.ok) {
+      confirmAllTripSegments();
+      setCheckoutStage('confirmed');
+      pushNotification({
+        title: 'Atomic Multi-Segment Booking Issued',
+        body: `${tripDock.length} segment(s) ticketed via ${paymentToken.token} with Price-Drop watchers active.`,
+        channel: 'system',
+      });
+    } else {
+      setCheckoutStage('rolled_back');
+      pushNotification({
+        title: 'Atomic Rollback Executed — $0 Charged',
+        body: res.failureReason ?? 'All holds voided and Trip Dock restored safely.',
+        channel: 'system',
+      });
+    }
   };
+
+  const hasCalendarConflict = (checkIn: string, checkOut: string) =>
+    calendarBusyWindows.some((w) => w.startDate <= checkOut && w.endDate >= checkIn);
 
   return (
     <>
       {/* Floating Dock Toggle Pill (Bottom Right) */}
       <div className="fixed bottom-12 right-4 z-35 flex flex-col items-end gap-3">
         {tripDockOpen && (
-          <div className="oasis-glass mb-2 w-[300px] sm:w-[310px] max-h-[54vh] flex flex-col overflow-hidden rounded-2xl">
+          <div className="oasis-glass mb-2 w-[300px] sm:w-[320px] max-h-[54vh] flex flex-col overflow-hidden rounded-2xl">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <div>
@@ -105,64 +158,77 @@ export function TripDock() {
                   </p>
                 </div>
               ) : (
-                tripDock.map((seg) => (
-                  <div
-                    key={seg.segmentId}
-                    className="group flex items-start gap-2.5 rounded-xl bg-white/[0.04] border border-white/10 p-2.5 hover:border-white/20 transition"
-                  >
-                    <img
-                      src={seg.imageUrl}
-                      alt={seg.title}
-                      onClick={() => setFocusedItem(seg.itemId, 3)}
-                      className="h-12 w-12 shrink-0 rounded-lg object-cover cursor-pointer"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setFocusedItem(seg.itemId, 3)}
-                          className="truncate text-left text-xs font-semibold text-white hover:text-amber-300 cursor-pointer"
-                        >
-                          {seg.title}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${seg.title}`}
-                          onClick={() => unpinFromTrip(seg.segmentId)}
-                          className="text-zinc-500 hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="text-[10.5px] text-zinc-400 truncate">
-                        {VERTICAL_LABELS[seg.vertical]} · {seg.tierName}
-                      </div>
-                      <div className="mt-1 flex items-center justify-between text-[10.5px]">
-                        <span className="font-mono-tabular font-semibold text-amber-300">
-                          ${seg.effectiveCost.toLocaleString()}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {seg.status === 'confirmed' ? (
-                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[9.5px] text-emerald-300">
-                              PNR {seg.pnr}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setScopedRegion(scopedRegion === seg.region ? null : seg.region)
-                              }
-                              className="inline-flex items-center gap-0.5 text-[10px] text-zinc-400 hover:text-amber-300 cursor-pointer"
-                            >
-                              <Compass className="h-2.5 w-2.5" />
-                              {scopedRegion === seg.region ? 'Unscope' : 'Scope Region'}
-                            </button>
-                          )}
+                tripDock.map((seg) => {
+                  const conflict = hasCalendarConflict(seg.checkIn, seg.checkOut);
+                  return (
+                    <div
+                      key={seg.segmentId}
+                      className="group flex items-start gap-2.5 rounded-xl bg-white/[0.04] border border-white/10 p-2.5 hover:border-white/20 transition"
+                    >
+                      <img
+                        src={seg.imageUrl}
+                        alt={seg.title}
+                        onClick={() => setFocusedItem(seg.itemId, 3)}
+                        className="h-12 w-12 shrink-0 rounded-lg object-cover cursor-pointer"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setFocusedItem(seg.itemId, 3)}
+                            className="truncate text-left text-xs font-semibold text-white hover:text-amber-300 cursor-pointer"
+                          >
+                            {seg.title}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${seg.title}`}
+                            onClick={() => unpinFromTrip(seg.segmentId)}
+                            className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="text-[10.5px] text-zinc-400 truncate">
+                          {VERTICAL_LABELS[seg.vertical]} · {seg.tierName}
+                        </div>
+                        {conflict && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9.5px] text-rose-300">
+                            <AlertTriangle className="h-2.5 w-2.5" /> Calendar conflict detected
+                          </div>
+                        )}
+                        <div className="mt-1 flex items-center justify-between text-[10.5px]">
+                          <span className="font-mono-tabular font-semibold text-amber-300">
+                            ${seg.effectiveCost.toLocaleString()}
+                            {seg.clubPointsUsed ? (
+                              <span className="ml-1 text-[9.5px] text-sky-300">
+                                +{seg.clubPointsUsed.toLocaleString()} pts
+                              </span>
+                            ) : null}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {seg.status === 'confirmed' ? (
+                              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[9.5px] text-emerald-300">
+                                PNR {seg.pnr}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setScopedRegion(scopedRegion === seg.region ? null : seg.region)
+                                }
+                                className="inline-flex items-center gap-0.5 text-[10px] text-zinc-400 hover:text-amber-300 cursor-pointer"
+                              >
+                                <Compass className="h-2.5 w-2.5" />
+                                {scopedRegion === seg.region ? 'Unscope' : 'Scope Region'}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -224,7 +290,7 @@ export function TripDock() {
         </button>
       </div>
 
-      {/* Unified Multi-Segment Checkout Modal */}
+      {/* 3-Stage Atomic Multi-Segment Checkout Modal */}
       {checkoutOpen && (
         <div
           role="dialog"
@@ -235,12 +301,12 @@ export function TripDock() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="oasis-glass w-full max-w-xl overflow-hidden rounded-[24px] p-6 space-y-5"
+            className="oasis-glass w-full max-w-xl overflow-hidden rounded-[24px] p-6 space-y-4"
           >
             <div className="flex items-start justify-between">
               <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                  <Lock className="h-3.5 w-3.5" /> Atomic Multi-Segment Orchestration
+                  <Lock className="h-3.5 w-3.5" /> 3-Stage Atomic Multi-Segment Orchestration
                 </div>
                 <h2 className="mt-1 text-xl font-bold text-white">Unified Trip Checkout</h2>
               </div>
@@ -254,28 +320,35 @@ export function TripDock() {
               </button>
             </div>
 
-            {/* Hold Countdown Banner */}
+            {/* Stage 1 Banner */}
             <div className="flex items-center justify-between rounded-xl bg-white/[0.04] border border-white/10 px-4 py-3 text-xs">
               <div className="flex items-center gap-2">
                 {checkoutStage === 'validating' ? (
                   <>
                     <span className="h-2.5 w-2.5 rounded-full bg-amber-400 animate-ping" />
                     <span className="text-amber-200">
-                      Re-validating live GDS/NDC supplier rates &amp; placing temporary holds...
+                      Stage 1: Re-validating live rates &amp; placing temporary holds...
                     </span>
                   </>
                 ) : checkoutStage === 'held' ? (
                   <>
                     <Clock className="h-4 w-4 text-emerald-400" />
                     <span className="text-emerald-200">
-                      All {tripDock.length} supplier holds locked atomically
+                      Stage 1 Complete · {holds.length} supplier holds locked
+                    </span>
+                  </>
+                ) : checkoutStage === 'rolled_back' ? (
+                  <>
+                    <RotateCcw className="h-4 w-4 text-rose-400" />
+                    <span className="font-semibold text-rose-300">
+                      Stage 3 Atomic Rollback Complete · All Holds Voided
                     </span>
                   </>
                 ) : (
                   <>
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                     <span className="font-semibold text-emerald-300">
-                      All segments ticketed &amp; synced to On-Trip Mode
+                      Stage 3 Complete · All Segments Ticketed
                     </span>
                   </>
                 )}
@@ -288,49 +361,96 @@ export function TripDock() {
             </div>
 
             {/* Segment Verification Rows */}
-            <div className="space-y-2 max-h-60 overflow-y-auto oasis-scroll">
-              {tripDock.map((seg) => (
-                <div
-                  key={seg.segmentId}
-                  className="flex items-center justify-between rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">{seg.title}</div>
-                    <div className="text-[11px] text-zinc-400">
-                      {seg.tierName} · {seg.checkIn} → {seg.checkOut} · {seg.adults + seg.children}{' '}
-                      guests
+            <div className="space-y-2 max-h-48 overflow-y-auto oasis-scroll">
+              {tripDock.map((seg) => {
+                const hold = holds.find((h) => h.segmentId === seg.segmentId);
+                return (
+                  <div
+                    key={seg.segmentId}
+                    className="flex items-center justify-between rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate">{seg.title}</div>
+                      <div className="text-[11px] text-zinc-400">
+                        {seg.tierName} · {seg.checkIn} → {seg.checkOut}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono-tabular font-semibold text-white">
+                        ${seg.effectiveCost.toLocaleString()}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          checkoutStage === 'validating'
+                            ? 'bg-amber-400/20 text-amber-300'
+                            : checkoutStage === 'rolled_back'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {checkoutStage === 'validating'
+                          ? 'Checking'
+                          : checkoutStage === 'rolled_back'
+                            ? 'Voided'
+                            : seg.pnr
+                              ? `PNR ${seg.pnr}`
+                              : hold?.holdId ?? 'Held'}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono-tabular font-semibold text-white">
-                      ${seg.effectiveCost.toLocaleString()}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        checkoutStage === 'validating'
-                          ? 'bg-amber-400/20 text-amber-300'
-                          : 'bg-emerald-500/20 text-emerald-300'
-                      }`}
-                    >
-                      {checkoutStage === 'validating'
-                        ? 'Checking'
-                        : seg.pnr
-                          ? `PNR ${seg.pnr}`
-                          : 'Held'}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
-            {/* PCI & Atomic Rollback Notice */}
-            <div className="flex items-start gap-2.5 rounded-xl bg-emerald-950/35 border border-emerald-400/25 p-3 text-[11px] text-emerald-200/90">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
-              <span>
-                PCI-tokenized capture via isolated vault. If any single supplier fails to issue,
-                Oasis automatically voids all sibling holds with zero partial charges.
-              </span>
-            </div>
+            {/* Rollback Recovery Report Banner */}
+            {checkoutStage === 'rolled_back' && issueResult && (
+              <div className="rounded-xl bg-rose-950/50 border border-rose-400/40 p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-rose-200">{issueResult.failureReason}</div>
+                {issueResult.voidedHolds.map((v) => (
+                  <div key={v.holdId} className="font-mono-tabular text-[10.5px] text-rose-300/90">
+                    • {v.holdId}: {v.reason}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Stage 2: Isolated PCI Tokenization + Tier 3 Confirmation Gate + Dev Failure Simulator */}
+            {checkoutStage === 'held' && paymentToken && (
+              <div className="space-y-2.5 rounded-xl bg-white/[0.03] border border-white/10 p-3.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-semibold text-emerald-300">
+                    <ShieldCheck className="h-4 w-4" /> Stage 2: Isolated PCI Token Ready
+                  </span>
+                  <span className="rounded bg-black/60 px-2 py-0.5 font-mono-tabular text-[10.5px] text-amber-300 border border-white/10">
+                    {paymentToken.token} · {paymentToken.brand} •••• {paymentToken.last4}
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2 text-[11px] text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={humanConfirmed}
+                    onChange={(e) => setHumanConfirmed(e.target.checked)}
+                    className="mt-0.5 accent-amber-400"
+                  />
+                  <span>
+                    <strong>Tier 3 Confirmation Gate:</strong> Authorize atomic capture of $
+                    {effectiveTotal.toLocaleString()} (and linked point deductions) with automatic
+                    compensation voiding on partial failure.
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 text-[10.5px] text-zinc-400 cursor-pointer pt-1 border-t border-white/10">
+                  <input
+                    type="checkbox"
+                    checked={simulatePartialFailure}
+                    onChange={(e) => setSimulatePartialFailure(e.target.checked)}
+                    className="accent-rose-400"
+                  />
+                  <span>Dev Mode: Simulate Partial Segment Failure (proves atomic rollback)</span>
+                </label>
+              </div>
+            )}
 
             {/* Actions */}
             <div className="flex items-center justify-between pt-2 border-t border-white/10">
@@ -354,12 +474,23 @@ export function TripDock() {
                 >
                   Open On-Trip Timeline →
                 </button>
+              ) : checkoutStage === 'rolled_back' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSimulatePartialFailure(false);
+                    setCheckoutStage('held');
+                  }}
+                  className="oasis-amber-btn rounded-xl px-5 py-2.5 text-xs cursor-pointer"
+                >
+                  Retry Clean Issue
+                </button>
               ) : (
                 <button
                   type="button"
-                  disabled={checkoutStage === 'validating'}
-                  onClick={handleAtomicCheckout}
-                  className="oasis-amber-btn rounded-xl px-5 py-2.5 text-xs disabled:opacity-50 cursor-pointer"
+                  disabled={checkoutStage !== 'held' || !humanConfirmed}
+                  onClick={() => void handleAtomicCheckout()}
+                  className="oasis-amber-btn rounded-xl px-5 py-2.5 text-xs disabled:opacity-45 cursor-pointer"
                 >
                   Confirm &amp; Issue All Segments
                 </button>

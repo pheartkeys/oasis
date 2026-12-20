@@ -72,10 +72,33 @@ export interface ItemSpecs {
   localTaxiAddress: string;
 }
 
+export type VillaLayoutType = 'Studio' | '1BR' | '2BR Lock-Off';
+
+export interface AboundVillaMetadata {
+  villaLayouts: VillaLayoutType[];
+  sunThuPtsPerNight: number;
+  friSatPtsPerNight: number;
+  marginalTaxPerNight: number;
+  cashRackRateFriSat: number;
+  nearbyBonvoyHotelName: string;
+  nearbyBonvoyPtsPerNight: number;
+  homeResortBrand: 'MVC' | 'Sheraton' | 'Westin' | 'Ritz-Carlton Club';
+}
+
+export interface BonvoyBridgeMetadata {
+  pointsPerNight: number;
+  fifthNightFreeEligible: boolean;
+  eliteBreakfastIncluded: boolean;
+  brand: string;
+}
+
 export interface TravelItem {
   id: string;
   title: string;
   vertical: Vertical;
+  ring?: 1 | 2 | 3;
+  aboundVilla?: AboundVillaMetadata;
+  bonvoyBridge?: BonvoyBridgeMetadata;
   location: string;
   region: string;
   price: number;
@@ -297,6 +320,9 @@ export interface TripDockSegment {
   effectiveCost: number;
   status: 'pinned' | 'held' | 'confirmed';
   pnr?: string;
+  splitStayOption?: 'pure_club_points' | 'same_resort_cash_bridge' | 'bonvoy_weekend_bridge';
+  clubPointsUsed?: number;
+  bonvoyPointsUsed?: number;
 }
 
 export interface GuideCallout {
