@@ -12,15 +12,23 @@ export function runViewTransition(updateFn: () => void): { usedNativeViewTransit
 
   const maybeStart = (
     document as unknown as {
-      startViewTransition?: (cb: () => void | Promise<void>) => unknown;
+      startViewTransition?: (cb: () => void | Promise<void>) => {
+        ready?: Promise<unknown>;
+        finished?: Promise<unknown>;
+        updateCallbackDone?: Promise<unknown>;
+      };
     }
   ).startViewTransition;
 
   if (typeof maybeStart === 'function') {
     try {
-      maybeStart.call(document, () => {
+      const vt = maybeStart.call(document, () => {
         updateFn();
       });
+      // Silence benign AbortError rejections when rapid consecutive mode switches preempt an active transition
+      vt?.ready?.catch(() => {});
+      vt?.finished?.catch(() => {});
+      vt?.updateCallbackDone?.catch(() => {});
       return { usedNativeViewTransition: true };
     } catch {
       updateFn();

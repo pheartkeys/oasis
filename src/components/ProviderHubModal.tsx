@@ -96,7 +96,22 @@ export function ProviderHubModal() {
   const [apiKeyName, setApiKeyName] = useState('ANTHROPIC_API_KEY');
   const [apiKeyVal, setApiKeyVal] = useState('');
   const [savedKeyNames, setSavedKeyNames] = useState<string[]>([]);
-  const [hubTab, setHubTab] = useState<'accounts' | 'matrix'>('accounts');
+  const [hubTab, setHubTab] = useState<'accounts' | 'matrix' | 'diagnostics'>('accounts');
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagResult, setDiagResult] = useState<{
+    checkedAt: number;
+    byosLive: number;
+    duffelMode: 'live_connected' | 'sandbox_fallback';
+    duffelDetail: string;
+    mapsMode: 'live_connected' | 'sandbox_fallback';
+    mapsDetail: string;
+    providerRows: Array<{
+      provider: string;
+      displayName: string;
+      mode: 'live_connected' | 'sandbox_fallback';
+      detail: string;
+    }>;
+  } | null>(null);
   const [simObjective, setSimObjective] = useState<ObjectiveKind>('command_pill_intent');
   const [simLocalEnclave, setSimLocalEnclave] = useState(false);
   const [simConflict, setSimConflict] = useState(false);
@@ -268,6 +283,18 @@ export function ProviderHubModal() {
               >
                 Objective Matrix (0/X/Y/Z)
               </button>
+              <button
+                type="button"
+                data-testid="provider-hub-tab-diagnostics"
+                onClick={() => setHubTab('diagnostics')}
+                className={`rounded-full px-3 py-1 font-medium transition cursor-pointer ${
+                  hubTab === 'diagnostics'
+                    ? 'bg-amber-400 text-black font-semibold'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                Live Diagnostics &amp; Suppliers
+              </button>
             </div>
             <button
               type="button"
@@ -281,6 +308,174 @@ export function ProviderHubModal() {
         </div>
 
         <div className="oasis-scroll flex-1 overflow-y-auto p-6 space-y-6">
+          {hubTab === 'diagnostics' && (
+            <div data-testid="live-diagnostics-panel" className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/10 p-4">
+                <div>
+                  <div className="font-semibold text-white">
+                    Live BYOS CLI &amp; Supplier Connection Diagnostics
+                  </div>
+                  <div className="text-[10.5px] text-zinc-400">
+                    Probes local PATH CLIs, Ollama (`127.0.0.1:11434`), Duffel v2 (`LOD 3+` gated), &amp; Google Maps grounding
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="run-live-diagnostics-btn"
+                  disabled={diagRunning}
+                  onClick={async () => {
+                    setDiagRunning(true);
+                    try {
+                      if (window.oasisDesktop?.diagnostics?.runLiveHealthCheck) {
+                        const res = await window.oasisDesktop.diagnostics.runLiveHealthCheck();
+                        setDiagResult({
+                          checkedAt: res.byos.checkedAt,
+                          byosLive: res.byos.liveCount,
+                          duffelMode: res.suppliers.duffel.mode,
+                          duffelDetail: res.suppliers.duffel.detail,
+                          mapsMode: res.suppliers.googleMapsGrounding.mode,
+                          mapsDetail: res.suppliers.googleMapsGrounding.detail,
+                          providerRows: res.byos.providers,
+                        });
+                      } else {
+                        const hasDuffel = savedKeyNames.includes('DUFFEL_ACCESS_TOKEN');
+                        const hasMaps = savedKeyNames.includes('GOOGLE_MAPS_API_KEY');
+                        setDiagResult({
+                          checkedAt: Date.now(),
+                          byosLive: 0,
+                          duffelMode: hasDuffel ? 'live_connected' : 'sandbox_fallback',
+                          duffelDetail: hasDuffel
+                            ? 'DUFFEL_ACCESS_TOKEN saved · Live LOD 3+ offers armed in desktop mode'
+                            : 'Browser mode — Deterministic Live Offer Sandbox active (zero LOD 0-2B API calls)',
+                          mapsMode: hasMaps ? 'live_connected' : 'sandbox_fallback',
+                          mapsDetail: hasMaps
+                            ? 'GOOGLE_MAPS_API_KEY saved · Live Places grounding armed'
+                            : 'Deterministic 3x3 halo location expander active',
+                          providerRows: drivers.map((d) => ({
+                            provider: d.provider,
+                            displayName: d.displayName,
+                            mode: 'sandbox_fallback' as const,
+                            detail: 'Browser mode — launch Oasis Desktop (Electron) for live local CLI handshakes',
+                          })),
+                        });
+                      }
+                    } finally {
+                      setDiagRunning(false);
+                    }
+                  }}
+                  className="oasis-amber-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${diagRunning ? 'animate-spin' : ''}`} />
+                  {diagRunning ? 'Probing...' : 'Run Live Health Check'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-black/45 border border-white/10 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">Duffel API v2 (LOD 3+ Only)</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                        diagResult?.duffelMode === 'live_connected'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                          : 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                      }`}
+                    >
+                      {diagResult?.duffelMode === 'live_connected'
+                        ? 'Live Connected'
+                        : 'Deterministic Sandbox Fallback'}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-zinc-400">
+                    {diagResult?.duffelDetail ??
+                      'Save DUFFEL_ACCESS_TOKEN in Encrypted Vault below to enable live LOD 3+ air/stay offers.'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-black/45 border border-white/10 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">Google Maps / Places Grounding</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                        diagResult?.mapsMode === 'live_connected'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                          : 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                      }`}
+                    >
+                      {diagResult?.mapsMode === 'live_connected'
+                        ? 'Live Connected'
+                        : 'Deterministic Sandbox Fallback'}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-zinc-400">
+                    {diagResult?.mapsDetail ??
+                      'Optional GOOGLE_MAPS_API_KEY enables live Wave 2 Places grounding alongside 3x3 halo expansion.'}
+                  </p>
+                </div>
+              </div>
+
+              {diagResult && (
+                <div className="rounded-xl bg-black/45 border border-white/10 p-3.5 space-y-1.5">
+                  <div className="font-semibold text-white">
+                    CLI &amp; Local Model Handshake Results ({diagResult.byosLive} live)
+                  </div>
+                  {diagResult.providerRows.map((row) => (
+                    <div
+                      key={row.provider}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5"
+                    >
+                      <span className="font-medium text-zinc-200">{row.displayName}</span>
+                      <span className="truncate text-[10px] text-zinc-400">{row.detail}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[9px] font-bold shrink-0 ${
+                          row.mode === 'live_connected'
+                            ? 'bg-emerald-500/25 text-emerald-300'
+                            : 'bg-zinc-700/60 text-zinc-300'
+                        }`}
+                      >
+                        {row.mode === 'live_connected' ? 'Live Connected' : 'Sandbox Fallback'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Quick Encrypted Supplier Credential Entry */}
+              <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2">
+                <div className="font-semibold text-white">
+                  Save Encrypted Supplier Credentials (safeStorage / obk1 AES-256-GCM)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Supplier credential key"
+                    value={apiKeyName}
+                    onChange={(e) => setApiKeyName(e.target.value)}
+                    className="rounded-lg bg-black/60 border border-white/15 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="DUFFEL_ACCESS_TOKEN">DUFFEL_ACCESS_TOKEN</option>
+                    <option value="GOOGLE_MAPS_API_KEY">GOOGLE_MAPS_API_KEY</option>
+                    <option value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</option>
+                    <option value="GEMINI_API_KEY">GEMINI_API_KEY</option>
+                  </select>
+                  <input
+                    type="password"
+                    value={apiKeyVal}
+                    onChange={(e) => setApiKeyVal(e.target.value)}
+                    placeholder="Paste token / key..."
+                    className="flex-1 min-w-[180px] rounded-lg bg-black/60 border border-white/15 px-3 py-1.5 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveApiKey()}
+                    className="oasis-amber-btn rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer"
+                  >
+                    Encrypt &amp; Save
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {hubTab === 'matrix' && (() => {
             const simResult = classifyObjectiveToTier({
               objective: simObjective,

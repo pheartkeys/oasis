@@ -5,6 +5,7 @@ import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
 import { AnalyticsInspectorModal } from './components/AnalyticsInspectorModal';
 import { CommandPill } from './components/CommandPill';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
+import { DirectorHudBar } from './components/DirectorHudBar';
 import { EliminationToast } from './components/EliminationToast';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
@@ -74,6 +75,7 @@ export function App() {
       <ScoutBotPipMonitor />
       <SpatialMessengerDrawer />
       <ShareDropOverlay />
+      <DirectorHudBar />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

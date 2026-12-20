@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bot,
   Briefcase,
+  Clapperboard,
   Compass,
   Cpu,
   Crosshair,
@@ -30,6 +31,7 @@ import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useScoutBotStore } from '../services/scoutBotService';
 import { useMessengerStore } from '../multiplayer/messengerSync';
+import { useDirectorStore } from '../demo/directorChoreographer';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
@@ -148,6 +150,8 @@ export function SpatialHud() {
   const setScoutPipOpen = useScoutBotStore((s) => s.setPipOpen);
   const messengerOpen = useMessengerStore((s) => s.drawerOpen);
   const setMessengerOpen = useMessengerStore((s) => s.setDrawerOpen);
+  const directorActive = useDirectorStore((s) => s.active);
+  const toggleDirectorShowcase = useDirectorStore((s) => s.toggleShowcase);
   const tripDna = useOasisStore((s) => s.tripDna);
   const tripDock = useOasisStore((s) => s.tripDock);
   const canvasScope = useOasisStore((s) => s.canvasScope);
@@ -470,7 +474,13 @@ export function SpatialHud() {
   return (
     <>
       {/* TOP-LEFT: Oasis Brand + Mode Switcher + Co-Branded Partner Scope Row */}
-      <div className="pointer-events-none fixed left-4 top-3.5 z-30 flex flex-col items-start gap-1.5">
+      <div
+        className={`pointer-events-none fixed top-3.5 z-30 flex flex-col items-start gap-1.5 ${
+          typeof window !== 'undefined' && window.oasisDesktop?.platform === 'darwin'
+            ? 'left-20'
+            : 'left-4'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div className="pointer-events-auto oasis-glass flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
             <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.5)]">
@@ -1004,6 +1014,22 @@ export function SpatialHud() {
           >
             <MessageSquare className="h-3.5 w-3.5 text-amber-300" />
             <span className="hidden lg:inline">Chat</span>
+          </button>
+
+          {/* 120-Second Narrative Showcase Director Mode Trigger */}
+          <button
+            type="button"
+            data-testid="open-director-btn"
+            onClick={toggleDirectorShowcase}
+            title="Launch 2-Minute Narrative Showcase Director Mode (Cmd+Shift+D · Cmd+Shift+H Clean Chrome)"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              directorActive
+                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                : 'text-zinc-200 hover:text-white'
+            }`}
+          >
+            <Clapperboard className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden xl:inline">Demo</span>
           </button>
 
           {/* Loyalty & Partner Overlays Trigger */}

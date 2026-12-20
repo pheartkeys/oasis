@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, safeStorage } from 'electron';
 import { ScoutBotComputer } from './bot/scoutBotComputer';
 import { OasisSqliteStore } from './db/sqliteStore';
 import { OASIS_MCP_TOOLS, OasisMcpServer } from './mcp/oasisMcpServer';
 import { ProviderAccountStore, type ProviderId } from './ai/accountStore';
 import { detectAllDrivers } from './ai/drivers';
+import { runLiveByosHealthCheck } from './ai/liveHealthCheck';
 import { OasisPipelineRouter, type PipelineRole } from './ai/pipelineRouter';
 import { OasisSecretVault } from './ai/secretStorage';
 import type { PoolStrategy } from './ai/accountPool';
 import { DuffelV2Adapter } from './travel/duffelAdapter';
+import { runLiveSupplierDiagnostics } from './travel/liveSupplierBridge';
 import { OasisWsRelayServer } from './multiplayer/wsRelayServer';
 import { registerMacOsShareBridge, type MacOsShareBridgeHandle } from './share/macosShareBridge';
 import { TRAVEL_CATALOG_BY_ID } from '../src/data/catalog';
@@ -201,6 +203,17 @@ function registerIpcHandlers(
     scoutComputer.fetchPageReadOnly(url),
   );
 
+  // Phase 5E Live BYOS & Supplier Diagnostics
+  ipcMain.handle('oasis:diagnostics:runLiveHealthCheck', async () => {
+    const [byos, suppliers] = await Promise.all([
+      runLiveByosHealthCheck(),
+      runLiveSupplierDiagnostics({
+        getSecret: (k) => secretVault.getSecret(k),
+      }),
+    ]);
+    return { byos, suppliers };
+  });
+
   ipcMain.on(
     'oasis:mcp:result',
     (_e, payload: { callId: string; ok: boolean; result?: unknown; error?: string }) => {
@@ -225,7 +238,9 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 680,
     backgroundColor: '#060709',
+    vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
     titleBarStyle: 'hiddenInset',
+    trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 14 } : undefined,
     webPreferences: {
       preload: preloadPath,
       nodeIntegration: false,
@@ -233,6 +248,46 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  // Native macOS Application Menu including Demo -> Launch 2-Minute Narrative Showcase (Cmd+Shift+D)
+  if (process.platform === 'darwin') {
+    const appMenu = Menu.buildFromTemplate([
+      {
+        label: 'Oasis',
+        submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'quit' }],
+      },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      {
+        label: 'Share',
+        submenu: [
+          {
+            label: 'Share Sample Maui AI-Chat List',
+            click: () => {
+              mainWindow?.webContents.send('oasis:share:incoming', {
+                text: '1. Hotel Wailea — Maui\n2. Mama Fish House — Paia, Maui',
+                channel: 'group:trip-general',
+                sender: 'macOS Share Menu',
+              });
+            },
+          },
+        ],
+      },
+      {
+        label: 'Demo',
+        submenu: [
+          {
+            label: 'Launch 2-Minute Narrative Showcase',
+            accelerator: 'CmdOrCtrl+Shift+D',
+            click: () => {
+              mainWindow?.webContents.send('oasis:director:toggle');
+            },
+          },
+        ],
+      },
+    ]);
+    Menu.setApplicationMenu(appMenu);
+  }
 
   const devUrl = process.env.ELECTRON_START_URL;
   if (devUrl) {

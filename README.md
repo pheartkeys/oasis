@@ -16,14 +16,18 @@ npm run dev
 # 3. Run Electron desktop shell + Vite dev server
 npm run dev:desktop
 
-# 4. Run full Vitest test suite (78 unit & integration tests across Phases 1–4D)
+# 4. Run full Vitest test suite (unit & integration tests across Phases 1–5E)
 npm test
 
 # 5. Production web + Electron desktop builds
 npm run build
 npm run build:desktop
 
-# 6. Start local Oasis MCP server in stdio JSON-RPC 2.0 mode
+# 6. Package native macOS Oasis.app (unsigned local smoke-pack) or signed .dmg/.zip
+npm run pack:mac
+npm run dist:mac
+
+# 7. Start local Oasis MCP server in stdio JSON-RPC 2.0 mode
 node dist-electron/main.mjs --mcp-stdio
 ```
 
@@ -50,10 +54,22 @@ Oasis decouples relational travel reasoning from 60–120fps spatial rendering:
   - Canonical `node:sqlite` store (`electron/db/sqliteStore.ts`) at `<userData>/oasis-v1.sqlite` with seamless browser `localStorage` fallback.
   - **Strict Two-Tier Offer Gateway (`src/services/bookingGateway.ts`, `electron/travel/duffelAdapter.ts`):** Zero live booking API requests during `LOD 0`–`LOD 2B` exploration; live Duffel v2 / Sandbox offer hydration triggers strictly on `LOD 3+` (Focus or Compare) with 5-minute TTL caching and `AbortController` cancellation.
   - **3-Stage Atomic Multi-Segment Checkout (`src/services/orderOrchestrator.ts`):** Re-validate & Hold → isolated mock PCI token (`tok_oasis_*`) + Tier 3 human confirmation → atomic issue with automatic void/rollback on partial segment failure, plus multi-traveler Split-Pay Holds.
-- **Lane 4 (BYOS Multi-Model CLI Harness & Dynamic Skill Assembler):**
+- **Lane 4 (BYOS Multi-Model CLI Harness, 4-Tier Objective Router & Scout Workbot):**
   - Pluggable official CLI drivers (`electron/ai/drivers/`) for `claude`, `codex`, `antigravity` (`acp`), `grok`, and local OpenAI-compatible HTTP (`Ollama` / `LM Studio`) plus encrypted `safeStorage` / `AES-256-GCM` (`obk1`) vault (`electron/ai/secretStorage.ts`).
-  - `0700` multi-account isolation (`electron/ai/accountStore.ts`) + `fillFirst` / `spread` quota pooling (`electron/ai/accountPool.ts`).
-  - Dynamic `oasis-trip-orchestrator` skill assembler (`electron/ai/skillAssembler.ts`) loading `skills/oasis-trip-orchestrator/SKILL.md` plus ONLY active `traits/*.md` and `partners/*.md` modules matching `TripDna`.
+  - **Dynamic 4-Tier Objective Router (`electron/ai/objectiveRouter.ts`, `src/intelligence/objectiveMatrix.ts`):** Routes tasks in `< 2ms` across `Tier 0` (deterministic reflex), `Tier X (gem2/jev)` (multimodal/DOM schema extraction), `Tier Y` (low-TTFT compact HUD intent/search), and `Tier Z` (frontier reasoning with full skill/trait assembly & confidence cascade).
+  - **Live BYOS & Supplier Diagnostics (`electron/ai/liveHealthCheck.ts`, `electron/travel/liveSupplierBridge.ts`):** Probes installed local CLIs, accounts, and Duffel v2 / Google Maps keys from `ProviderHubModal.tsx` while strictly keeping `LOD 0–2B` free of live supplier calls.
+  - **Sandboxed Scout Workbot (`electron/bot/scoutBotComputer.ts`, `src/services/domDistiller.ts`, `src/services/scoutBotService.ts`):** Isolated `persist:oasis-scout-bot` browser with `<= 900`-token DOM-to-A11y distillation, steady `1,000–5,000 tok/min` token-bucket pacer, URL safety guard, and collapsible `268×172px` PIP Monitor (`ScoutBotPipMonitor.tsx`).
+  - **Location-First `3×3` Halo Search & Scoped Option Elimination (`src/services/batchSearchOrchestrator.ts`, `src/hooks/useHorizonPrefetch.ts`, `src/intelligence/eliminationEngine.ts`):** Instant geohash Wave 1 + concurrent multi-vertical Wave 2 (`240–320` items across `3×3` chunks), 70% velocity-vector horizon prefetch, bare dismissal with zero profile drift vs. opt-in reason teaching, and 60fps GPU FLIP transitions.
+  - **Multi-Party Spatial Messenger & Omnichannel Sharing (`src/multiplayer/messengerSync.ts`, `src/services/omnichannelShareService.ts`, `electron/share/macosShareBridge.ts`):** Group channels, cohort channels, and strictly partitioned 1:1 DMs across 2–20+ humans + `@oasis`, `@scout`, and `@concierge` bots, plus `oasis://share`, Drag-and-Drop / `Cmd+V`, macOS Tray Quick-Drop, and 4-keyframe video fan-out.
+  - **Local-First Analytics Spine (`src/services/analyticsService.ts`, `src/components/AnalyticsInspectorModal.tsx`):** PII-redacted `telemetry_events` ring buffer / SQLite table tracking `Tier 0/X/Y/Z` routing, token savings, Scout audits, and frame pacing.
+
+---
+
+## 120-Second Narrative Showcase Director Mode (`Cmd+Shift+D`)
+
+Press **`Cmd+Shift+D`** (macOS) / **`Ctrl+Shift+D`** (or click **Demo** in the top HUD / `Demo → Launch 2-Minute Narrative Showcase` in the native macOS menu bar) to run the choreographed 6-Act Showcase across Omnichannel Reel & AI-Chat Sharing, `3×3` Halo Search & Scoped Elimination, Scout Workbot + MVC Abound Compare Matrix, Private `@oasis` DM Shuttle Diplomacy, On-Trip Vector Map + Kona Storm Audibles, and Advisor Pro Mission Control + Analytics.
+- Press **`Cmd+Shift+H`** (`Clean Chrome`) to hide the Director Bar completely while recording video.
+- Any direct human drag, wheel, or `Esc` immediately pauses Director Mode cleanly via `commandBus.ts`.
 
 ---
 

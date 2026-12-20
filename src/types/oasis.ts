@@ -536,6 +536,32 @@ export interface OasisDesktopBridge {
       handler: (payload: { url?: string; text?: string; channel?: string; sender?: string }) => void,
     ) => () => void;
   };
+  diagnostics?: {
+    runLiveHealthCheck: () => Promise<{
+      byos: {
+        checkedAt: number;
+        runtime: string;
+        liveCount: number;
+        providers: Array<{
+          provider: string;
+          displayName: string;
+          mode: 'live_connected' | 'sandbox_fallback';
+          binaryInstalled: boolean;
+          version?: string;
+          latencyMs: number;
+          detail: string;
+        }>;
+      };
+      suppliers: {
+        checkedAt: number;
+        duffel: { mode: 'live_connected' | 'sandbox_fallback'; configured: boolean; latencyMs: number; detail: string };
+        googleMapsGrounding: { mode: 'live_connected' | 'sandbox_fallback'; configured: boolean; latencyMs: number; detail: string };
+      };
+    }>;
+  };
+  director?: {
+    onToggleShowcase: (handler: () => void) => () => void;
+  };
 }
 
 declare global {

@@ -72,6 +72,18 @@ const desktopBridge: OasisDesktopBridge = {
       };
     },
   },
+  diagnostics: {
+    runLiveHealthCheck: () => ipcRenderer.invoke('oasis:diagnostics:runLiveHealthCheck'),
+  },
+  director: {
+    onToggleShowcase: (handler) => {
+      const listener = () => handler();
+      ipcRenderer.on('oasis:director:toggle', listener);
+      return () => {
+        ipcRenderer.removeListener('oasis:director:toggle', listener);
+      };
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('oasisDesktop', desktopBridge);
