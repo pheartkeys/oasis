@@ -3,6 +3,7 @@ import {
   Award,
   Briefcase,
   Compass,
+  Cpu,
   Crosshair,
   Layers,
   Map as MapIcon,
@@ -12,6 +13,7 @@ import {
   Sliders,
   Sparkles,
   Target,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AXIS_META } from '../data/catalog';
@@ -84,6 +86,9 @@ export function SpatialHud() {
   const setTripPace = useOasisStore((s) => s.setTripPace);
   const setConstitutionOpen = useOasisStore((s) => s.setConstitutionOpen);
   const setMinimapOpen = useOasisStore((s) => s.setMinimapOpen);
+  const setProviderHubOpen = useOasisStore((s) => s.setProviderHubOpen);
+  const setLoyaltyModalOpen = useOasisStore((s) => s.setLoyaltyModalOpen);
+  const tripDna = useOasisStore((s) => s.tripDna);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const setGuideCallouts = useOasisStore((s) => s.setGuideCallouts);
@@ -327,6 +332,28 @@ export function SpatialHud() {
             <span className="rounded-full bg-amber-400/20 px-1.5 text-[10px] font-mono-tabular text-amber-300">
               {tripConstitution.goals.length}
             </span>
+          </button>
+
+          {/* BYOS Provider Hub Trigger */}
+          <button
+            type="button"
+            onClick={() => setProviderHubOpen(true)}
+            title={`BYOS Multi-Model AI Hub · Active Trip DNA: ${tripDna.velocityMode}`}
+            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          >
+            <Cpu className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden lg:inline">BYOS AI</span>
+          </button>
+
+          {/* Loyalty & Partner Overlays Trigger */}
+          <button
+            type="button"
+            onClick={() => setLoyaltyModalOpen(true)}
+            title="Loyalty Wallet & Partner Member Overlays"
+            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          >
+            <Wallet className="h-3.5 w-3.5 text-emerald-300" />
+            <span className="hidden xl:inline">Loyalty</span>
           </button>
 
           {/* Guide Mode Toggle (Skydive/Freefall non-mutating spotlight preview) */}

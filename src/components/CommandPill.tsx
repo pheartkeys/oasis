@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { parse4DSearchIntent } from '../core/intentParser';
+import { classifyTripDnaDeterministic } from '../core/tripDna';
 import { useOasisStore } from '../store/oasisStore';
 import { dispatchVoiceUtterance, voiceController } from '../voice/reflexGrammar';
 
@@ -72,6 +73,17 @@ export function CommandPill() {
 
       const intent = parse4DSearchIntent(trimmed);
       applyParsedIntent(intent);
+
+      // Dynamically classify Trip DNA (fast_intent role in Desktop, deterministic fallback offline)
+      const currentDna = useOasisStore.getState().tripDna;
+      const nextDna = classifyTripDnaDeterministic(trimmed, currentDna);
+      useOasisStore.getState().setTripDna(nextDna);
+      if (window.oasisDesktop?.ai?.classifyTripDna) {
+        void window.oasisDesktop.ai
+          .classifyTripDna(trimmed, nextDna)
+          .then((refined) => useOasisStore.getState().setTripDna(refined))
+          .catch(() => {});
+      }
 
       // Auto-steer Y or X axes if the natural query expressed a clear spatial dimension
       if (intent.spatialBounds.suggestedYAxis) {

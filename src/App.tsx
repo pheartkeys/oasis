@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { A11yMirror } from './components/A11yMirror';
 import { CommandPill } from './components/CommandPill';
+import { ProviderHubModal } from './components/ProviderHubModal';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import { SpatialHud } from './components/SpatialHud';
 import { TripDock } from './components/TripDock';
@@ -24,6 +25,7 @@ export function App() {
       <SpatialHud />
       <CommandPill />
       <TripDock />
+      <ProviderHubModal />
       <A11yMirror />
     </main>
   );

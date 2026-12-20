@@ -1,13 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
 import { OasisSqliteStore } from './db/sqliteStore';
 import { OASIS_MCP_TOOLS, OasisMcpServer } from './mcp/oasisMcpServer';
+import { ProviderAccountStore, type ProviderId } from './ai/accountStore';
+import { detectAllDrivers } from './ai/drivers';
+import { OasisPipelineRouter, type PipelineRole } from './ai/pipelineRouter';
+import { OasisSecretVault } from './ai/secretStorage';
+import type { PoolStrategy } from './ai/accountPool';
 import type {
   PersistedTravelerProfile,
   PersistedTripRoomRecord,
   PersistedTripSegmentRecord,
+  TripDnaState,
 } from '../src/types/oasis';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -67,7 +73,12 @@ function forwardToolToRenderer(tool: string, args: Record<string, unknown>): Pro
   });
 }
 
-function registerIpcHandlers(db: OasisSqliteStore): void {
+function registerIpcHandlers(
+  db: OasisSqliteStore,
+  accountStore: ProviderAccountStore,
+  secretVault: OasisSecretVault,
+  pipelineRouter: OasisPipelineRouter,
+): void {
   ipcMain.handle('oasis:db:getRoom', (_e, roomId: string) => db.getTripRoom(roomId));
   ipcMain.handle('oasis:db:upsertRoom', (_e, room: PersistedTripRoomRecord) => {
     db.upsertTripRoom(room);
@@ -100,6 +111,60 @@ function registerIpcHandlers(db: OasisSqliteStore): void {
     url: mcpUrl,
     tools: OASIS_MCP_TOOLS.map((t) => t.name),
   }));
+
+  // Phase 2B BYOS AI Harness IPC channels
+  ipcMain.handle('oasis:ai:detectDrivers', () => detectAllDrivers());
+  ipcMain.handle('oasis:ai:listAccounts', async () => {
+    const accounts = accountStore.listAccounts();
+    const pooled = await pipelineRouter.getAllPooledCandidates();
+    return {
+      poolStrategy: pipelineRouter.getPoolStrategy(),
+      routes: pipelineRouter.getRoutes(),
+      secretNames: secretVault.listSecretNames(),
+      accounts: accounts.map((acc) => ({
+        ...acc,
+        windows: pooled.find((p) => p.accountId === acc.accountId)?.windows ?? [],
+      })),
+    };
+  });
+  ipcMain.handle(
+    'oasis:ai:addAccount',
+    (_e, req: { provider: ProviderId; label: string; authMode?: 'oauth' | 'device_code' | 'api_key' | 'local' }) => {
+      const created = accountStore.allocateAccount(req.provider, req.label, req.authMode ?? 'oauth');
+      db.upsertProviderAccount({
+        accountId: created.accountId,
+        provider: created.provider,
+        label: created.label,
+        homeDir: created.homeDir,
+        authMode: created.authMode,
+        poolStrategy: pipelineRouter.getPoolStrategy(),
+        rateLimits: {},
+        updatedAt: Date.now(),
+      });
+      return created;
+    },
+  );
+  ipcMain.handle('oasis:ai:setApiKey', (_e, req: { keyName: string; plaintext: string }) => {
+    secretVault.setSecret(req.keyName, req.plaintext);
+    return { ok: true, keyName: req.keyName };
+  });
+  ipcMain.handle('oasis:ai:setPoolStrategy', (_e, strategy: PoolStrategy) => {
+    pipelineRouter.setPoolStrategy(strategy);
+    return { ok: true, strategy };
+  });
+  ipcMain.handle(
+    'oasis:ai:setRoleRoute',
+    (_e, req: { role: PipelineRole; provider: ProviderId; model: string }) => {
+      pipelineRouter.setRoleRoute(req.role, req.provider, req.model);
+      return { ok: true, routes: pipelineRouter.getRoutes() };
+    },
+  );
+  ipcMain.handle('oasis:ai:assembleSkill', (_e, tripDna: TripDnaState) =>
+    pipelineRouter.assembleSkill(tripDna),
+  );
+  ipcMain.handle('oasis:ai:classifyTripDna', (_e, query: string, currentDna: TripDnaState) =>
+    pipelineRouter.classifyTripDna(query, currentDna),
+  );
 
   ipcMain.on(
     'oasis:mcp:result',
@@ -147,9 +212,13 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
-  const dbPath = path.join(app.getPath('userData'), 'oasis-v1.sqlite');
+  const userDataDir = app.getPath('userData');
+  const dbPath = path.join(userDataDir, 'oasis-v1.sqlite');
   sqliteStore = new OasisSqliteStore(dbPath);
-  registerIpcHandlers(sqliteStore);
+  const accountStore = new ProviderAccountStore(userDataDir);
+  const secretVault = new OasisSecretVault(userDataDir, safeStorage);
+  const pipelineRouter = new OasisPipelineRouter(accountStore, secretVault, getSkillsRoot());
+  registerIpcHandlers(sqliteStore, accountStore, secretVault, pipelineRouter);
 
   mcpServer = new OasisMcpServer((tool, args) => forwardToolToRenderer(tool, args));
   if (isMcpStdioMode) {
