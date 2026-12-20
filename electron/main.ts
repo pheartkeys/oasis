@@ -12,6 +12,7 @@ import { OasisSecretVault } from './ai/secretStorage';
 import type { PoolStrategy } from './ai/accountPool';
 import { DuffelV2Adapter } from './travel/duffelAdapter';
 import { OasisWsRelayServer } from './multiplayer/wsRelayServer';
+import { registerMacOsShareBridge, type MacOsShareBridgeHandle } from './share/macosShareBridge';
 import { TRAVEL_CATALOG_BY_ID } from '../src/data/catalog';
 import type {
   PersistedTravelerProfile,
@@ -29,6 +30,7 @@ let mainWindow: BrowserWindow | null = null;
 let sqliteStore: OasisSqliteStore | null = null;
 let mcpServer: OasisMcpServer | null = null;
 let wsRelayServer: OasisWsRelayServer | null = null;
+let shareBridgeHandle: MacOsShareBridgeHandle | null = null;
 let mcpUrl = 'http://127.0.0.1:3847';
 
 const pendingMcpCalls = new Map<
@@ -262,6 +264,7 @@ app.whenReady().then(async () => {
     wsRelayServer = new OasisWsRelayServer();
     await wsRelayServer.start(3848);
     createWindow();
+    shareBridgeHandle = registerMacOsShareBridge(() => mainWindow);
   }
 
   app.on('activate', () => {
@@ -278,6 +281,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', async () => {
+  shareBridgeHandle?.dispose();
   if (wsRelayServer) await wsRelayServer.stop();
   if (mcpServer) await mcpServer.stop();
   if (sqliteStore) sqliteStore.close();

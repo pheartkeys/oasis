@@ -1,6 +1,8 @@
 import { commandBus } from '../core/commandBus';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { analyticsService } from '../services/analyticsService';
+import { useMessengerStore } from '../multiplayer/messengerSync';
+import { ingestOmnichannelShare, SAMPLE_AI_CHAT_ITINERARY } from '../services/omnichannelShareService';
 import { useScoutBotStore } from '../services/scoutBotService';
 import { useOasisStore } from '../store/oasisStore';
 
@@ -35,7 +37,10 @@ export type ReflexActionType =
   | 'CLIENT_FRONTSTAGE'
   | 'ADVISOR_BACKSTAGE'
   | 'OPEN_SCOUT_BOT'
-  | 'PAUSE_SCOUT_BOT';
+  | 'PAUSE_SCOUT_BOT'
+  | 'OPEN_CHAT'
+  | 'DM_OASIS'
+  | 'SHARE_CLIPBOARD';
 
 export interface ReflexMatch {
   matched: boolean;
@@ -70,6 +75,9 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(grid\s+cap|four\s+to\s+six\s+grid|4\s*[-–]\s*6\s+grid)\b/i, action: 'GRID_CAP' },
   { pattern: /\b(open\s+scout\s+bot|show\s+scout\s+bot|scout\s+monitor)\b/i, action: 'OPEN_SCOUT_BOT' },
   { pattern: /\b(pause\s+scout\s+bot|stop\s+scout\s+bot)\b/i, action: 'PAUSE_SCOUT_BOT' },
+  { pattern: /\b(open\s+chat|show\s+chat|spatial\s+messenger)\b/i, action: 'OPEN_CHAT' },
+  { pattern: /\b(dm\s+oasis|whisper\s+oasis|private\s+oasis)\b/i, action: 'DM_OASIS' },
+  { pattern: /\b(share\s+clipboard|paste\s+clipboard|drop\s+clipboard)\b/i, action: 'SHARE_CLIPBOARD' },
   { pattern: /\b(mission\s+control|duty\s+of\s+care)\b/i, action: 'MISSION_CONTROL' },
   { pattern: /\b(client\s+frontstage|frontstage\s+preview|frontstage\s+mode)\b/i, action: 'CLIENT_FRONTSTAGE' },
   { pattern: /\b(advisor\s+backstage|backstage\s+hud|backstage\s+on)\b/i, action: 'ADVISOR_BACKSTAGE' },
@@ -367,6 +375,26 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
     case 'PAUSE_SCOUT_BOT':
       commandBus.dispatch('voice', 'UI_TOGGLE', () => {
         useScoutBotStore.getState().setPaused(true);
+      });
+      break;
+    case 'OPEN_CHAT':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        useMessengerStore.getState().setDrawerOpen(true);
+      });
+      break;
+    case 'DM_OASIS':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        useMessengerStore.getState().openDmWithBot('bot-oasis');
+      });
+      break;
+    case 'SHARE_CLIPBOARD':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        void ingestOmnichannelShare({
+          kind: 'ai_chat_text',
+          rawText: SAMPLE_AI_CHAT_ITINERARY,
+          senderName: 'Voice Share',
+          targetChannelId: useMessengerStore.getState().activeChannelId,
+        });
       });
       break;
   }

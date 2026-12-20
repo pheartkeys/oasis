@@ -11,7 +11,10 @@ import { compileAnonymousRoomRule, resolveGroupDeadlock } from '../services/grou
 import type { AutonomyActionKind } from '../services/autonomyGates';
 import type { DisruptionKind } from '../services/audibleEngine';
 import { decodeRawGdsPnr, type GdsPnrDecodeResult } from '../services/gdsPnrDecoder';
+import { useMessengerStore } from '../multiplayer/messengerSync';
+import { ingestOmnichannelShare } from '../services/omnichannelShareService';
 import type { OutboundChannel } from '../services/outboundCommsService';
+import { useScoutBotStore } from '../services/scoutBotService';
 import { executeSupervisedAutopilotSignOff } from '../services/supervisedAutopilot';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
@@ -153,6 +156,22 @@ export interface OasisMcpBridge {
     reason: string;
     gateId?: string;
   };
+  send_room_message: (args: {
+    channelId: string;
+    text: string;
+    senderId?: string;
+  }) => Promise<{ ok: boolean; messageId: string; botReplyId?: string }>;
+  ingest_shared_media: (args: {
+    kind: 'ai_chat_text' | 'video_reel' | 'image_screenshot' | 'url_link';
+    rawText?: string;
+    url?: string;
+    fileName?: string;
+    senderName?: string;
+    targetChannelId?: string;
+  }) => Promise<{ ok: boolean; extractedCount: number; itemIds: string[] }>;
+  trigger_scout_audit: (args?: {
+    itemIds?: string[];
+  }) => Promise<{ ok: boolean; verifiedCount: number; badges: string[] }>;
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -699,6 +718,44 @@ export function createOasisMcpBridge(): OasisMcpBridge {
         status: res.status,
         reason: res.reason,
         gateId: res.gateId,
+      };
+    },
+
+    async send_room_message({ channelId, text, senderId }) {
+      const res = await useMessengerStore.getState().sendMessage({
+        channelId,
+        text,
+        senderId,
+      });
+      return {
+        ok: true,
+        messageId: res.sentMessage.id,
+        botReplyId: res.botReply?.id,
+      };
+    },
+
+    async ingest_shared_media(args) {
+      const res = await ingestOmnichannelShare(args);
+      return {
+        ok: res.extractedCount > 0,
+        extractedCount: res.extractedCount,
+        itemIds: res.createdItems.map((i) => i.id),
+      };
+    },
+
+    async trigger_scout_audit(args) {
+      const st = useOasisStore.getState();
+      const targets =
+        args?.itemIds && args.itemIds.length > 0
+          ? st.items.filter((i) => args.itemIds!.includes(i.id))
+          : st.items.slice(0, 3);
+      const findings = await useScoutBotStore
+        .getState()
+        .verifyShortlistNow(targets, st.tripDna, st.offlineMode);
+      return {
+        ok: findings.length > 0,
+        verifiedCount: findings.length,
+        badges: findings.map((f) => f.badgeLabel),
       };
     },
   };

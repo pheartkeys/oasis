@@ -10,6 +10,7 @@ import {
   Crosshair,
   Layers,
   Map as MapIcon,
+  MessageSquare,
   Minus,
   PhoneCall,
   Plus,
@@ -28,6 +29,7 @@ import { LOD_STAGE_META } from '../utils/lod';
 import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useScoutBotStore } from '../services/scoutBotService';
+import { useMessengerStore } from '../multiplayer/messengerSync';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
@@ -144,6 +146,8 @@ export function SpatialHud() {
   const isPrefetchingHorizon = useOasisStore((s) => s.isPrefetchingHorizon);
   const scoutPipOpen = useScoutBotStore((s) => s.pipOpen);
   const setScoutPipOpen = useScoutBotStore((s) => s.setPipOpen);
+  const messengerOpen = useMessengerStore((s) => s.drawerOpen);
+  const setMessengerOpen = useMessengerStore((s) => s.setDrawerOpen);
   const tripDna = useOasisStore((s) => s.tripDna);
   const tripDock = useOasisStore((s) => s.tripDock);
   const canvasScope = useOasisStore((s) => s.canvasScope);
@@ -984,6 +988,22 @@ export function SpatialHud() {
           >
             <Bot className="h-3.5 w-3.5 text-emerald-300" />
             <span className="hidden xl:inline">Scout</span>
+          </button>
+
+          {/* Multi-Party Spatial Messenger Trigger */}
+          <button
+            type="button"
+            data-testid="open-messenger-btn"
+            onClick={() => setMessengerOpen(!messengerOpen)}
+            title="Multi-Party Spatial Messenger (Group Chat, Cohorts & Private Bot/Human DMs)"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              messengerOpen
+                ? 'border-amber-400/75 text-amber-200'
+                : 'text-zinc-200 hover:text-white'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden lg:inline">Chat</span>
           </button>
 
           {/* Loyalty & Partner Overlays Trigger */}

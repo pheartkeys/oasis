@@ -60,6 +60,18 @@ const desktopBridge: OasisDesktopBridge = {
   scout: {
     fetchReadOnly: (url: string) => ipcRenderer.invoke('oasis:scout:fetchReadOnly', url),
   },
+  share: {
+    onIncomingShare: (handler) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        payload: { url?: string; text?: string; channel?: string; sender?: string },
+      ) => handler(payload);
+      ipcRenderer.on('oasis:share:incoming', listener);
+      return () => {
+        ipcRenderer.removeListener('oasis:share:incoming', listener);
+      };
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('oasisDesktop', desktopBridge);

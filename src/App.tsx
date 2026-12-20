@@ -10,8 +10,10 @@ import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
 import { ProviderHubModal } from './components/ProviderHubModal';
 import { ScoutBotPipMonitor } from './components/ScoutBotPipMonitor';
+import { ShareDropOverlay } from './components/ShareDropOverlay';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import { SpatialHud } from './components/SpatialHud';
+import { SpatialMessengerDrawer } from './components/SpatialMessengerDrawer';
 import { Tier3ApprovalModal } from './components/Tier3ApprovalModal';
 import { TripDock } from './components/TripDock';
 import { installMcpBridge } from './core/mcpBridge';
@@ -70,6 +72,8 @@ export function App() {
       <AnalyticsInspectorModal />
       <EliminationToast />
       <ScoutBotPipMonitor />
+      <SpatialMessengerDrawer />
+      <ShareDropOverlay />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

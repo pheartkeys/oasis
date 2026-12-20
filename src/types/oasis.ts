@@ -531,6 +531,11 @@ export interface OasisDesktopBridge {
       durationMs: number;
     }>;
   };
+  share?: {
+    onIncomingShare: (
+      handler: (payload: { url?: string; text?: string; channel?: string; sender?: string }) => void,
+    ) => () => void;
+  };
 }
 
 declare global {

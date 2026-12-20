@@ -375,6 +375,45 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'send_room_message',
+    description: 'Send a message to a group channel, cohort channel, or private 1:1 DM (supports @oasis, @scout, @concierge).',
+    inputSchema: {
+      type: 'object',
+      required: ['channelId', 'text'],
+      properties: {
+        channelId: { type: 'string' },
+        text: { type: 'string' },
+        senderId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'ingest_shared_media',
+    description: 'Ingest shared AI-chat text, video reels, screenshots, or URLs via Tier X (gem2/jev) multi-venue fan-out.',
+    inputSchema: {
+      type: 'object',
+      required: ['kind'],
+      properties: {
+        kind: { type: 'string', enum: ['ai_chat_text', 'video_reel', 'image_screenshot', 'url_link'] },
+        rawText: { type: 'string' },
+        url: { type: 'string' },
+        fileName: { type: 'string' },
+        senderName: { type: 'string' },
+        targetChannelId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'trigger_scout_audit',
+    description: 'Trigger the sandboxed Scout Workbot to audit visible shortlist or specified item IDs for hidden fees & physical specs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        itemIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {
