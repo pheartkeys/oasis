@@ -12,6 +12,7 @@ import type { AutonomyActionKind } from '../services/autonomyGates';
 import type { DisruptionKind } from '../services/audibleEngine';
 import { decodeRawGdsPnr, type GdsPnrDecodeResult } from '../services/gdsPnrDecoder';
 import { useMessengerStore } from '../multiplayer/messengerSync';
+import { postCardCommentBridged } from '../services/cardChatBridge';
 import { ingestOmnichannelShare } from '../services/omnichannelShareService';
 import type { OutboundChannel } from '../services/outboundCommsService';
 import { useScoutBotStore } from '../services/scoutBotService';
@@ -461,7 +462,8 @@ export function createOasisMcpBridge(): OasisMcpBridge {
     },
 
     add_card_comment({ itemId, text }) {
-      return useMultiplayerStore.getState().addComment(itemId, text);
+      const res = postCardCommentBridged({ itemId, text, authorKind: 'human' });
+      return { ok: res.ok, reason: res.ok ? undefined : 'Unable to post bridged card comment' };
     },
 
     submit_private_constraint(args) {

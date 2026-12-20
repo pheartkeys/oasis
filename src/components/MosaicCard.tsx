@@ -14,6 +14,10 @@ import type {
   VillaLayoutType,
 } from '../types/oasis';
 import { resolveCardLodStage, stageRank, type LodStage } from '../utils/lod';
+import {
+  encodeCardDragPayload,
+  OASIS_CARD_DRAG_MIME,
+} from '../services/cardChatBridge';
 import { CardLod01Compact } from './cards/CardLod01Compact';
 import { CardLod2Knapsack } from './cards/CardLod2Knapsack';
 import { CardLod3Workbench } from './cards/CardLod3Workbench';
@@ -139,6 +143,18 @@ export const MosaicCard = React.memo(function MosaicCard({
           window.clearTimeout(dwellTimerRef.current);
           dwellTimerRef.current = null;
         }
+      }}
+      draggable
+      onDragStart={(e) => {
+        e.stopPropagation();
+        e.dataTransfer.setData(
+          OASIS_CARD_DRAG_MIME,
+          encodeCardDragPayload({
+            itemId: item.id,
+            source: 'grid',
+          }),
+        );
+        e.dataTransfer.effectAllowed = 'copyMove';
       }}
       onClick={(e) => {
         e.stopPropagation();

@@ -3,18 +3,17 @@ import { A11yMirror } from './components/A11yMirror';
 import { AdvisorLedgerModal } from './components/AdvisorLedgerModal';
 import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
 import { AnalyticsInspectorModal } from './components/AnalyticsInspectorModal';
-import { CommandPill } from './components/CommandPill';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
 import { DirectorHudBar } from './components/DirectorHudBar';
 import { EliminationToast } from './components/EliminationToast';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
+import { OmniComposer } from './components/OmniComposer';
 import { ProviderHubModal } from './components/ProviderHubModal';
 import { ScoutBotPipMonitor } from './components/ScoutBotPipMonitor';
 import { ShareDropOverlay } from './components/ShareDropOverlay';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import { SpatialHud } from './components/SpatialHud';
-import { SpatialMessengerDrawer } from './components/SpatialMessengerDrawer';
 import { Tier3ApprovalModal } from './components/Tier3ApprovalModal';
 import { TripDock } from './components/TripDock';
 import { installMcpBridge } from './core/mcpBridge';
@@ -51,7 +50,7 @@ export function App() {
     <main className="relative h-screen w-screen overflow-hidden bg-[#060709] text-zinc-100">
       <SpatialCanvas />
       <SpatialHud />
-      <CommandPill />
+      <OmniComposer />
       <TripDock />
       <ProviderHubModal />
       <LoyaltyWalletModal />
@@ -73,7 +72,6 @@ export function App() {
       <AnalyticsInspectorModal />
       <EliminationToast />
       <ScoutBotPipMonitor />
-      <SpatialMessengerDrawer />
       <ShareDropOverlay />
       <DirectorHudBar />
       <Tier3ApprovalModal />

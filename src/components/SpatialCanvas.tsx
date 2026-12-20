@@ -25,6 +25,11 @@ import {
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
 import { canViewAdvisorBackstage } from '../services/advisorPartition';
+import {
+  decodeCardDragPayload,
+  OASIS_CARD_DRAG_MIME,
+  pullCardFromChatToGrid,
+} from '../services/cardChatBridge';
 import { buildOnTripTimeline } from '../services/onTripEngine';
 import {
   OffscreenCollaboratorRadarPips,
@@ -1331,6 +1336,22 @@ export function SpatialCanvas() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(OASIS_CARD_DRAG_MIME)) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData(OASIS_CARD_DRAG_MIME);
+        const payload = decodeCardDragPayload(raw);
+        if (payload && payload.source === 'thread') {
+          e.preventDefault();
+          pullCardFromChatToGrid({
+            itemId: payload.itemId,
+            attachment: payload.attachment,
+          });
+        }
+      }}
       className="relative h-full w-full overflow-hidden bg-[#060709] cursor-grab active:cursor-grabbing touch-none"
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(245,158,11,0.05),transparent_65%)]" />

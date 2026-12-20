@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BarChart3, MessageCircle, Plus, Send } from 'lucide-react';
 import type { CardComment, CardPoll } from '../multiplayer/roomSync';
+import { postCardCommentBridged } from '../services/cardChatBridge';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import type { LodStage } from '../utils/lod';
 
@@ -25,7 +26,6 @@ export function CardThreadPanel({ itemId, stage }: CardThreadPanelProps) {
   const comments = useMultiplayerStore((s) => s.commentsByItem[itemId] ?? EMPTY_COMMENTS);
   const polls = useMultiplayerStore((s) => s.pollsByItem[itemId] ?? EMPTY_POLLS);
   const localUser = useMultiplayerStore((s) => s.localUser);
-  const addComment = useMultiplayerStore((s) => s.addComment);
   const toggleCommentReaction = useMultiplayerStore((s) => s.toggleCommentReaction);
   const createPoll = useMultiplayerStore((s) => s.createPoll);
   const votePoll = useMultiplayerStore((s) => s.votePoll);
@@ -266,7 +266,11 @@ export function CardThreadPanel({ itemId, stage }: CardThreadPanelProps) {
         onSubmit={(e) => {
           e.preventDefault();
           if (!draftComment.trim()) return;
-          const res = addComment(itemId, draftComment);
+          const res = postCardCommentBridged({
+            itemId,
+            text: draftComment,
+            authorKind: 'human',
+          });
           if (res.ok) setDraftComment('');
         }}
         className="flex items-center gap-1.5"

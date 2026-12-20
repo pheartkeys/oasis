@@ -27,6 +27,11 @@ import {
   type RevalidatedSegmentHold,
   type SplitPayMode,
 } from '../services/orderOrchestrator';
+import {
+  decodeCardDragPayload,
+  dropCardToTripDock,
+  OASIS_CARD_DRAG_MIME,
+} from '../services/cardChatBridge';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 
@@ -146,8 +151,24 @@ export function TripDock() {
 
   return (
     <>
-      {/* Floating Dock Toggle Pill (Bottom Right) */}
-      <div className="fixed bottom-12 right-4 z-35 flex flex-col items-end gap-3">
+      {/* Floating Dock Toggle Pill (Bottom Right) — also accepts dragged cards from Grid or Chat */}
+      <div
+        data-testid="trip-dock-dropzone"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(OASIS_CARD_DRAG_MIME)) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={(e) => {
+          const raw = e.dataTransfer.getData(OASIS_CARD_DRAG_MIME);
+          const payload = decodeCardDragPayload(raw);
+          if (payload?.itemId) {
+            e.preventDefault();
+            dropCardToTripDock(payload.itemId);
+          }
+        }}
+        className="fixed bottom-12 right-4 z-35 flex flex-col items-end gap-3"
+      >
         {tripDockOpen && (
           <div className="oasis-glass mb-2 w-[300px] sm:w-[320px] max-h-[54vh] flex flex-col overflow-hidden rounded-2xl">
             {/* Header */}

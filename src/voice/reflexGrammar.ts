@@ -2,6 +2,11 @@ import { commandBus } from '../core/commandBus';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { analyticsService } from '../services/analyticsService';
 import { useMessengerStore } from '../multiplayer/messengerSync';
+import {
+  postCardCommentBridged,
+  pullCardFromChatToGrid,
+  sendCardToChatChannel,
+} from '../services/cardChatBridge';
 import { ingestOmnichannelShare, SAMPLE_AI_CHAT_ITINERARY } from '../services/omnichannelShareService';
 import { useScoutBotStore } from '../services/scoutBotService';
 import { useOasisStore } from '../store/oasisStore';
@@ -40,7 +45,10 @@ export type ReflexActionType =
   | 'PAUSE_SCOUT_BOT'
   | 'OPEN_CHAT'
   | 'DM_OASIS'
-  | 'SHARE_CLIPBOARD';
+  | 'SHARE_CLIPBOARD'
+  | 'SEND_CARD_TO_CHAT'
+  | 'PULL_CARD_TO_GRID'
+  | 'COMMENT_ON_CARD';
 
 export interface ReflexMatch {
   matched: boolean;
@@ -78,6 +86,9 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(open\s+chat|show\s+chat|spatial\s+messenger)\b/i, action: 'OPEN_CHAT' },
   { pattern: /\b(dm\s+oasis|whisper\s+oasis|private\s+oasis)\b/i, action: 'DM_OASIS' },
   { pattern: /\b(share\s+clipboard|paste\s+clipboard|drop\s+clipboard)\b/i, action: 'SHARE_CLIPBOARD' },
+  { pattern: /\b(send\s+card\s+to\s+chat|drop\s+(?:focused\s+)?card\s+in\s+(?:group\s+)?chat|share\s+card\s+to\s+chat)\b/i, action: 'SEND_CARD_TO_CHAT' },
+  { pattern: /\b(move\s+chat\s+card\s+to\s+grid|pull\s+card\s+from\s+chat|bring\s+chat\s+card\s+to\s+grid)\b/i, action: 'PULL_CARD_TO_GRID' },
+  { pattern: /^comment\s+on\s+this\s+card\b/i, action: 'COMMENT_ON_CARD' },
   { pattern: /\b(mission\s+control|duty\s+of\s+care)\b/i, action: 'MISSION_CONTROL' },
   { pattern: /\b(client\s+frontstage|frontstage\s+preview|frontstage\s+mode)\b/i, action: 'CLIENT_FRONTSTAGE' },
   { pattern: /\b(advisor\s+backstage|backstage\s+hud|backstage\s+on)\b/i, action: 'ADVISOR_BACKSTAGE' },
@@ -395,6 +406,31 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
           senderName: 'Voice Share',
           targetChannelId: useMessengerStore.getState().activeChannelId,
         });
+      });
+      break;
+    case 'SEND_CARD_TO_CHAT':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        sendCardToChatChannel({
+          channelId: 'group:trip-general',
+        });
+      });
+      break;
+    case 'PULL_CARD_TO_GRID':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        pullCardFromChatToGrid({});
+      });
+      break;
+    case 'COMMENT_ON_CARD':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        const body = clean.replace(/^comment\s+on\s+this\s+card[:,\s-]*/i, '').trim() || 'Voice note pinned from grid';
+        const targetId = store.focusedItemId ?? store.hoveredItemId ?? store.items[0]?.id;
+        if (targetId) {
+          postCardCommentBridged({
+            itemId: targetId,
+            text: body,
+            authorKind: 'human',
+          });
+        }
       });
       break;
   }

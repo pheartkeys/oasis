@@ -35,6 +35,7 @@ export interface ChatSpatialAttachment {
 
 export interface SpatialChatMessage {
   id: string;
+  tripId?: string;
   channelId: string;
   senderId: string;
   senderName: string;
@@ -42,6 +43,10 @@ export interface SpatialChatMessage {
   senderColor: string;
   text: string;
   routedTier?: ObjectiveTier;
+  messageKind?: 'standard' | 'card_comment' | 'dag_pipeline';
+  linkedCardItemId?: string;
+  linkedCardCommentId?: string;
+  dagSteps?: Array<{ nodeId: string; tier: ObjectiveTier; label: string; status: 'done' | 'running' | 'fallback'; summary: string }>;
   attachments?: ChatSpatialAttachment[];
   /** Strictly populated for 1:1 DMs so non-participants can NEVER read the message */
   dmParticipantIds?: [string, string];
@@ -140,9 +145,11 @@ export function filterMessagesVisibleToViewer(
   messages: SpatialChatMessage[],
   channelId: string,
   viewerUserId: string,
+  activeTripId?: string,
 ): SpatialChatMessage[] {
   return messages.filter((m) => {
     if (m.channelId !== channelId) return false;
+    if (activeTripId && m.tripId && m.tripId !== activeTripId) return false;
     if (m.dmParticipantIds) {
       return m.dmParticipantIds.includes(viewerUserId);
     }
@@ -231,6 +238,7 @@ interface MessengerStoreState {
     channelId: string;
     text: string;
     senderId?: string;
+    tripId?: string;
     attachments?: ChatSpatialAttachment[];
   }) => Promise<{
     sentMessage: SpatialChatMessage;
@@ -264,7 +272,7 @@ export const useMessengerStore = create<MessengerStoreState>((set, get) => ({
     return created;
   },
 
-  sendMessage: async ({ channelId, text, senderId = 'user-local', attachments }) => {
+  sendMessage: async ({ channelId, text, senderId = 'user-local', tripId, attachments }) => {
     const clean = text.trim();
     const st = get();
     const sender = st.roster.find((m) => m.id === senderId) ?? st.roster[0];
@@ -278,6 +286,7 @@ export const useMessengerStore = create<MessengerStoreState>((set, get) => ({
           : undefined;
 
     const sentMessage = st.appendMessage({
+      tripId,
       channelId,
       senderId: sender.id,
       senderName: sender.name,
@@ -321,6 +330,7 @@ export const useMessengerStore = create<MessengerStoreState>((set, get) => ({
 
         // Post ONLY neutral anonymized room update in #trip-general (NEVER sender name, ID, or DM text)
         st.appendMessage({
+          tripId,
           channelId: 'group:trip-general',
           senderId: 'bot-oasis',
           senderName: '@oasis',
@@ -331,6 +341,7 @@ export const useMessengerStore = create<MessengerStoreState>((set, get) => ({
         });
 
         const botReply = st.appendMessage({
+          tripId,
           channelId,
           senderId: 'bot-oasis',
           senderName: '@oasis',
@@ -430,6 +441,7 @@ export const useMessengerStore = create<MessengerStoreState>((set, get) => ({
 
       const topItem = oasis.items[0];
       const botReply = st.appendMessage({
+        tripId,
         channelId,
         senderId: 'bot-oasis',
         senderName: '@oasis',
