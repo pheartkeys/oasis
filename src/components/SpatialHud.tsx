@@ -138,6 +138,8 @@ export function SpatialHud() {
   const setProviderHubOpen = useOasisStore((s) => s.setProviderHubOpen);
   const setLoyaltyModalOpen = useOasisStore((s) => s.setLoyaltyModalOpen);
   const setAnalyticsModalOpen = useOasisStore((s) => s.setAnalyticsModalOpen);
+  const lastSearchHaulCount = useOasisStore((s) => s.lastSearchHaulCount);
+  const isPrefetchingHorizon = useOasisStore((s) => s.isPrefetchingHorizon);
   const tripDna = useOasisStore((s) => s.tripDna);
   const tripDock = useOasisStore((s) => s.tripDock);
   const canvasScope = useOasisStore((s) => s.canvasScope);
@@ -467,8 +469,13 @@ export function SpatialHud() {
               O
             </div>
             <span className="text-sm font-semibold tracking-tight text-white">Oasis</span>
-            <span className="hidden 2xl:inline text-[10px] font-mono-tabular text-zinc-400 border-l border-white/10 pl-2">
-              {layout.totalItems} tiles · {layout.cols}×{layout.rows} grid
+            <span
+              data-testid="halo-volume-pill"
+              className={`hidden 2xl:inline text-[10px] font-mono-tabular border-l border-white/10 pl-2 transition ${
+                isPrefetchingHorizon ? 'text-amber-300 animate-pulse' : 'text-zinc-400'
+              }`}
+            >
+              {lastSearchHaulCount} options loaded · 3×3 Halo {isPrefetchingHorizon ? 'Expanding…' : 'Ready'}
             </span>
           </div>
 

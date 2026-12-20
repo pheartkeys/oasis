@@ -5,6 +5,7 @@ import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
 import { AnalyticsInspectorModal } from './components/AnalyticsInspectorModal';
 import { CommandPill } from './components/CommandPill';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
+import { EliminationToast } from './components/EliminationToast';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
 import { ProviderHubModal } from './components/ProviderHubModal';
@@ -66,6 +67,7 @@ export function App() {
       <AdvisorWorkspaceDrawer />
       <AdvisorLedgerModal />
       <AnalyticsInspectorModal />
+      <EliminationToast />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

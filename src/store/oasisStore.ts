@@ -1,4 +1,17 @@
 import { create } from 'zustand';
+import {
+  resolveLocationAnchor,
+  type HorizonDirection,
+  type LocationAnchor,
+} from '../../electron/search/agyBatchSearch';
+import {
+  dismissOptionBare,
+  teachEliminationReason,
+  undoEliminationRecord,
+  type EliminationEngineState,
+} from '../intelligence/eliminationEngine';
+import { executeLocationFirstBatchSearch } from '../services/batchSearchOrchestrator';
+import { runViewTransition } from '../utils/viewTransitions';
 import { TRAVEL_CATALOG } from '../data/catalog';
 import {
   INITIAL_ADVISOR_PORTFOLIO,
@@ -115,6 +128,12 @@ interface OasisStoreState {
   agencySalienceBoost: number;
   advisorWorkspaceOpen: boolean;
   advisorLedgerOpen: boolean;
+  activeLocationAnchor: LocationAnchor | null;
+  expandedHorizonDirections: HorizonDirection[];
+  isPrefetchingHorizon: boolean;
+  lastSearchHaulCount: number;
+  horizonStripRevision: number;
+  eliminationState: EliminationEngineState;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -191,6 +210,20 @@ interface OasisStoreState {
   setAgencySalienceBoost: (boost: number) => void;
   setAdvisorWorkspaceOpen: (open: boolean) => void;
   setAdvisorLedgerOpen: (open: boolean) => void;
+  runLocationBatchSearch: (query: string) => Promise<void>;
+  setHorizonPrefetching: (prefetching: boolean) => void;
+  commitHorizonStrip: (
+    direction: HorizonDirection,
+    newItems: TravelItem[],
+    nextLayout: TreemapLayoutResult,
+  ) => void;
+  eliminateItem: (itemId: string) => void;
+  applyEliminationReason: (
+    recordId: string,
+    reason: 'just_this_one' | 'too_pricey' | 'too_far' | 'too_crowded_wrong_vibe',
+  ) => void;
+  undoElimination: (recordId?: string) => void;
+  dismissEliminationToast: () => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -369,6 +402,16 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   agencySalienceBoost: 1.35,
   advisorWorkspaceOpen: false,
   advisorLedgerOpen: false,
+  activeLocationAnchor: resolveLocationAnchor('Maui'),
+  expandedHorizonDirections: [],
+  isPrefetchingHorizon: false,
+  lastSearchHaulCount: TRAVEL_CATALOG.length,
+  horizonStripRevision: 0,
+  eliminationState: {
+    sessionEliminatedIds: [],
+    history: [],
+    activeToastId: null,
+  },
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -579,7 +622,8 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   setOnTripNowMinute: (minute) =>
     set({ onTripNowMinute: Math.max(360, Math.min(1380, Math.round(minute))) }),
 
-  setVectorMapMode: (vectorMapMode) => set({ vectorMapMode }),
+  setVectorMapMode: (vectorMapMode) =>
+    runViewTransition(() => set({ vectorMapMode })),
 
   setNowLockedMode: (nowLockedMode) => set({ nowLockedMode }),
 
@@ -817,6 +861,163 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   setAdvisorWorkspaceOpen: (advisorWorkspaceOpen) => set({ advisorWorkspaceOpen }),
 
   setAdvisorLedgerOpen: (advisorLedgerOpen) => set({ advisorLedgerOpen }),
+
+  runLocationBatchSearch: async (query) => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    const result = await executeLocationFirstBatchSearch({
+      query: trimmed,
+      cachedCatalog: get().items,
+      targetTotal: 294,
+    });
+    set({
+      activeLocationAnchor: result.anchor,
+      expandedHorizonDirections: [],
+      isPrefetchingHorizon: false,
+      lastSearchHaulCount: result.totalItems,
+      items: result.wave2Items,
+    });
+    get().pushNotification({
+      title: `${result.totalItems} Options Loaded · 3×3 Halo Ready`,
+      body: `${result.anchor.cityName} (${result.centerChunkCount} center + ${result.haloRingCount} halo · Wave 1 ${result.wave1Ms}ms / Wave 2 ${result.wave2Ms}ms)`,
+      channel: 'system',
+    });
+  },
+
+  setHorizonPrefetching: (isPrefetchingHorizon) => set({ isPrefetchingHorizon }),
+
+  commitHorizonStrip: (direction, newItems, nextLayout) =>
+    set((s) => ({
+      items: [...s.items, ...newItems],
+      layout: nextLayout,
+      expandedHorizonDirections: s.expandedHorizonDirections.includes(direction)
+        ? s.expandedHorizonDirections
+        : [...s.expandedHorizonDirections, direction],
+      isPrefetchingHorizon: false,
+      lastSearchHaulCount: s.items.length + newItems.length,
+      horizonStripRevision: s.horizonStripRevision + 1,
+    })),
+
+  eliminateItem: (itemId) => {
+    const st = get();
+    const item = st.items.find((i) => i.id === itemId);
+    if (!item) return;
+    const res = dismissOptionBare({
+      state: st.eliminationState,
+      item,
+      catalog: st.items,
+      userWeightNudges: st.userWeightNudges,
+      emaTendencies: st.emaTendencies,
+    });
+    const nextPolicy = res.record.learned
+      ? compileSaliencePolicy({
+          tripDna: st.tripDna,
+          constitution: st.tripConstitution,
+          viewMode: st.viewMode,
+          parsedIntent: st.parsedIntent,
+          loyaltyWallet: st.loyaltyWallet,
+          tripDock: st.tripDock,
+          effectiveCostMode: st.effectiveCostMode,
+          emaTendencies: res.nextEma,
+          userWeightNudges: res.nextUserNudges,
+        })
+      : st.saliencePolicy;
+
+    set({
+      eliminationState: res.nextState,
+      userWeightNudges: res.nextUserNudges,
+      emaTendencies: res.nextEma,
+      saliencePolicy: nextPolicy,
+      compareTrayIds: st.compareTrayIds.filter((id) => id !== itemId),
+      focusedItemId: st.focusedItemId === itemId ? null : st.focusedItemId,
+    });
+    analyticsService.record('card_eliminated', {
+      itemId,
+      learned: res.record.learned,
+      reason: res.record.reason,
+      autoClusterDetected: res.record.autoClusterDetected,
+    });
+  },
+
+  applyEliminationReason: (recordId, reason) => {
+    const st = get();
+    const res = teachEliminationReason({
+      state: st.eliminationState,
+      recordId,
+      reason,
+      userWeightNudges: st.userWeightNudges,
+      emaTendencies: st.emaTendencies,
+    });
+    const nextPolicy = res.updatedRecord?.learned
+      ? compileSaliencePolicy({
+          tripDna: st.tripDna,
+          constitution: st.tripConstitution,
+          viewMode: st.viewMode,
+          parsedIntent: st.parsedIntent,
+          loyaltyWallet: st.loyaltyWallet,
+          tripDock: st.tripDock,
+          effectiveCostMode: st.effectiveCostMode,
+          emaTendencies: res.nextEma,
+          userWeightNudges: res.nextUserNudges,
+        })
+      : st.saliencePolicy;
+
+    set({
+      eliminationState: res.nextState,
+      userWeightNudges: res.nextUserNudges,
+      emaTendencies: res.nextEma,
+      saliencePolicy: nextPolicy,
+      salienceChangeSource: 'user',
+    });
+    if (res.updatedRecord) {
+      analyticsService.record('card_eliminated', {
+        itemId: res.updatedRecord.itemId,
+        learned: res.updatedRecord.learned,
+        reason: res.updatedRecord.reason,
+        autoClusterDetected: res.updatedRecord.autoClusterDetected,
+      });
+    }
+  },
+
+  undoElimination: (recordId) => {
+    const st = get();
+    const res = undoEliminationRecord({
+      state: st.eliminationState,
+      recordId,
+      userWeightNudges: st.userWeightNudges,
+      emaTendencies: st.emaTendencies,
+    });
+    if (!res.restoredRecord) {
+      set({ eliminationState: res.nextState });
+      return;
+    }
+    const nextPolicy = res.restoredRecord.learned
+      ? compileSaliencePolicy({
+          tripDna: st.tripDna,
+          constitution: st.tripConstitution,
+          viewMode: st.viewMode,
+          parsedIntent: st.parsedIntent,
+          loyaltyWallet: st.loyaltyWallet,
+          tripDock: st.tripDock,
+          effectiveCostMode: st.effectiveCostMode,
+          emaTendencies: res.nextEma,
+          userWeightNudges: res.nextUserNudges,
+        })
+      : st.saliencePolicy;
+
+    set({
+      eliminationState: res.nextState,
+      userWeightNudges: res.nextUserNudges,
+      emaTendencies: res.nextEma,
+      saliencePolicy: nextPolicy,
+      salienceChangeSource: 'user',
+    });
+  },
+
+  dismissEliminationToast: () =>
+    set((s) => ({
+      eliminationState: { ...s.eliminationState, activeToastId: null },
+    })),
 
   requestCameraGlide: (glide) =>
     set({
@@ -1323,21 +1524,23 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
     })),
 
   setViewMode: (viewMode) =>
-    set((s) => ({
-      viewMode,
-      vectorMapMode: viewMode === 'on_trip' ? s.vectorMapMode : false,
-      saliencePolicy: compileSaliencePolicy({
-        tripDna: s.tripDna,
-        constitution: s.tripConstitution,
+    runViewTransition(() =>
+      set((s) => ({
         viewMode,
-        parsedIntent: s.parsedIntent,
-        loyaltyWallet: s.loyaltyWallet,
-        tripDock: s.tripDock,
-        effectiveCostMode: s.effectiveCostMode,
-        emaTendencies: s.emaTendencies,
-        userWeightNudges: s.userWeightNudges,
-      }),
-    })),
+        vectorMapMode: viewMode === 'on_trip' ? s.vectorMapMode : false,
+        saliencePolicy: compileSaliencePolicy({
+          tripDna: s.tripDna,
+          constitution: s.tripConstitution,
+          viewMode,
+          parsedIntent: s.parsedIntent,
+          loyaltyWallet: s.loyaltyWallet,
+          tripDock: s.tripDock,
+          effectiveCostMode: s.effectiveCostMode,
+          emaTendencies: s.emaTendencies,
+          userWeightNudges: s.userWeightNudges,
+        }),
+      })),
+    ),
 
   setLayoutResult: (layout) =>
     set((state) => {

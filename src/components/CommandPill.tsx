@@ -85,6 +85,7 @@ export function CommandPill() {
   const addCustomItems = useOasisStore((s) => s.addCustomItems);
   const importConfirmedSegment = useOasisStore((s) => s.importConfirmedSegment);
   const addCalendarBusyWindows = useOasisStore((s) => s.addCalendarBusyWindows);
+  const runLocationBatchSearch = useOasisStore((s) => s.runLocationBatchSearch);
   const pushNotification = useOasisStore((s) => s.pushNotification);
 
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -562,8 +563,15 @@ export function CommandPill() {
           <input
             type="text"
             aria-label="4D natural language travel search"
+            data-testid="command-pill-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchQuery.trim().length >= 2) {
+                e.preventDefault();
+                void runLocationBatchSearch(searchQuery);
+              }
+            }}
             placeholder="Show me warm beach resorts under $2,500, direct flight..."
             className="w-full bg-transparent py-1.5 text-[13px] text-white placeholder:text-zinc-500 focus:outline-none"
           />

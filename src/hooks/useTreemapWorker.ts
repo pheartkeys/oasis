@@ -38,6 +38,8 @@ export function useTreemapWorker() {
   const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
   const curatedLibraryIds = useOasisStore((s) => s.curatedLibraryIds);
   const agencySalienceBoost = useOasisStore((s) => s.agencySalienceBoost);
+  const sessionEliminatedIds = useOasisStore((s) => s.eliminationState.sessionEliminatedIds);
+  const horizonStripRevision = useOasisStore((s) => s.horizonStripRevision);
   const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
@@ -56,6 +58,7 @@ export function useTreemapWorker() {
   const latestReqIdRef = useRef<number>(1);
   const isFirstMountRef = useRef(true);
   const prevVoteRevisionRef = useRef<number>(voteRevision);
+  const prevHorizonStripRef = useRef<number>(horizonStripRevision);
   const antiJumpQueueRef = useRef<AntiJumpReflowQueue<TreemapWorkerRequest> | null>(null);
 
   const dispatchPayloadNow = (payload: TreemapWorkerRequest) => {
@@ -114,6 +117,16 @@ export function useTreemapWorker() {
       return;
     }
 
+    // Preserve visible card coordinates when a silent 70% horizon prefetch appended outer tiles
+    if (prevHorizonStripRef.current !== horizonStripRevision) {
+      prevHorizonStripRef.current = horizonStripRevision;
+      return;
+    }
+
+    const eliminatedSet = new Set(sessionEliminatedIds);
+    const activeItems =
+      eliminatedSet.size > 0 ? items.filter((it) => !eliminatedSet.has(it.id)) : items;
+
     const requestId = nextLayoutRequestId();
     const isVoteOnlyChange = prevVoteRevisionRef.current !== voteRevision;
     prevVoteRevisionRef.current = voteRevision;
@@ -149,7 +162,7 @@ export function useTreemapWorker() {
         ? buildOnTripTimeline({
             nowMinute: onTripNowMinute,
             tripDock,
-            catalog: items,
+            catalog: activeItems,
             constitution: tripConstitution,
             saliencePolicy: compiledSalience,
           }).urgencyByItemId
@@ -157,7 +170,7 @@ export function useTreemapWorker() {
 
     const payload: TreemapWorkerRequest = {
       requestId,
-      items,
+      items: activeItems,
       xAxis,
       yAxis: viewMode === 'on_trip' ? 'distanceToCenterMi' : yAxis,
       effectiveCostMode,
@@ -230,6 +243,8 @@ export function useTreemapWorker() {
     onTripNowMinute,
     curatedLibraryIds,
     agencySalienceBoost,
+    sessionEliminatedIds,
+    horizonStripRevision,
     voteRevision,
     votesByItem,
     xAxis,

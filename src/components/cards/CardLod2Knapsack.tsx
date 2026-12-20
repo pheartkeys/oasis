@@ -423,7 +423,7 @@ export const CardLod2Knapsack = React.memo(function CardLod2Knapsack({
             <div className="flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 backdrop-blur-md border border-white/10">
               {gallery.slice(0, 4).map((url, idx) => (
                 <button
-                  key={url}
+                  key={`${item.id}-photo-${idx}-${url.slice(-12)}`}
                   type="button"
                   aria-label={`View photo ${idx + 1} of ${item.title}`}
                   onMouseEnter={() => onSelectPhotoIdx(idx)}

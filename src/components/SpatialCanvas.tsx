@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Ban, Compass, RotateCcw, ThumbsUp } from 'lucide-react';
 import { commandBus } from '../core/commandBus';
+import { useHorizonPrefetch } from '../hooks/useHorizonPrefetch';
+import {
+  animateFlipReflow,
+  cancelActiveFlipAnimations,
+  captureCardRects,
+  type FlipRectSnapshot,
+} from '../utils/flipAnimator';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
@@ -144,9 +151,41 @@ export function SpatialCanvas() {
   const advisorSubView = useOasisStore((s) => s.advisorSubView);
   const setAdvisorSubView = useOasisStore((s) => s.setAdvisorSubView);
   const setScopedRegion = useOasisStore((s) => s.setScopedRegion);
+  const eliminateItem = useOasisStore((s) => s.eliminateItem);
+  const hoveredItemId = useOasisStore((s) => s.hoveredItemId);
+
+  // Silent 70% Velocity-Vector Horizon Prefetch
+  useHorizonPrefetch();
+
+  // GPU FLIP Treemap Reflow Snapshot & Animator
+  const prevFlipRectsRef = useRef<Map<string, FlipRectSnapshot>>(new Map());
+  const prevLayoutReqRef = useRef<number>(layout.requestId);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (prevLayoutReqRef.current === layout.requestId) return;
+    prevLayoutReqRef.current = layout.requestId;
+    if (prevFlipRectsRef.current.size > 0) {
+      animateFlipReflow(worldRef.current, prevFlipRectsRef.current, { durationMs: 280 });
+      prevFlipRectsRef.current = new Map();
+    }
+  }, [layout.requestId]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const cancelOnHumanGesture = () => {
+      cancelActiveFlipAnimations();
+    };
+    el.addEventListener('pointerdown', cancelOnHumanGesture, { passive: true });
+    el.addEventListener('wheel', cancelOnHumanGesture, { passive: true });
+    return () => {
+      el.removeEventListener('pointerdown', cancelOnHumanGesture);
+      el.removeEventListener('wheel', cancelOnHumanGesture);
+    };
+  }, []);
 
   const cameraRef = useRef<CameraState>(camera);
   const committedScaleRef = useRef<number>(committedScale);
@@ -834,6 +873,14 @@ export function SpatialCanvas() {
 
       if (inInput) return;
 
+      // Backspace / Delete dismisses hovered card via Scoped Option Elimination (0 profile drift)
+      if ((e.key === 'Backspace' || e.key === 'Delete') && hoveredItemId) {
+        e.preventDefault();
+        prevFlipRectsRef.current = captureCardRects(worldRef.current);
+        eliminateItem(hoveredItemId);
+        return;
+      }
+
       if (focusedLod === 3 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const dir = e.key === 'ArrowLeft' ? 'prev' : 'next';
         const nb = focusedNeighbors.find((n) => n.direction === dir);
@@ -1397,6 +1444,10 @@ export function SpatialCanvas() {
                     toggleCompareTrayItem(id);
                     const topDim = rect.attributions?.[0]?.dimension ?? 'effectiveCost';
                     recordImplicitSignal(topDim, 1);
+                  }}
+                  onEliminate={(id) => {
+                    prevFlipRectsRef.current = captureCardRects(worldRef.current);
+                    eliminateItem(id);
                   }}
                   onSteerSalience={(dim, delta, label) => {
                     nudgeSalienceWeight(dim, delta);
