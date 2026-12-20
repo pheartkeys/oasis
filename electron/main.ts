@@ -116,6 +116,20 @@ function registerIpcHandlers(
     tools: OASIS_MCP_TOOLS.map((t) => t.name),
   }));
 
+  ipcMain.handle(
+    'oasis:db:appendTelemetry',
+    (
+      _e,
+      event: { id: string; eventType: string; payload: Record<string, unknown>; createdAt: number },
+    ) => {
+      db.appendTelemetryEvent(event);
+      return { ok: true };
+    },
+  );
+  ipcMain.handle('oasis:db:listTelemetry', (_e, limit?: number) =>
+    db.listTelemetryEvents(limit ?? 200),
+  );
+
   // Phase 2B BYOS AI Harness IPC channels
   ipcMain.handle('oasis:ai:detectDrivers', () => detectAllDrivers());
   ipcMain.handle('oasis:ai:listAccounts', async () => {

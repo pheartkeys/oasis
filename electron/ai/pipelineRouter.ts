@@ -1,4 +1,10 @@
 import { classifyTripDnaDeterministic, validateTripDna } from '../../src/core/tripDna';
+import type {
+  ContextSliceMode,
+  ModelCapabilityProfile,
+  ObjectiveClassificationInput,
+} from '../../src/intelligence/objectiveMatrix';
+import { DEFAULT_MODEL_CAPABILITIES } from '../../src/intelligence/objectiveMatrix';
 import type { TripDnaState } from '../../src/types/oasis';
 import {
   selectPooledAccount,
@@ -8,6 +14,11 @@ import {
 } from './accountPool';
 import type { ProviderAccountStore, ProviderId } from './accountStore';
 import { DRIVER_REGISTRY } from './drivers';
+import {
+  recordModelTtftEma,
+  routeObjectiveToModel,
+  type ObjectiveRouteDecision,
+} from './objectiveRouter';
 import type { OasisSecretVault } from './secretStorage';
 import { assembleOasisSkillPrompt, type AssembledSkillBundle } from './skillAssembler';
 
@@ -57,6 +68,9 @@ export class OasisPipelineRouter {
   private readonly skillsRoot?: string;
   private poolStrategy: PoolStrategy = 'fillFirst';
   private routes: Record<PipelineRole, RoleRouteConfig> = { ...DEFAULT_ROLE_ROUTES };
+  private capabilities: ModelCapabilityProfile[] = DEFAULT_MODEL_CAPABILITIES.map((c) => ({ ...c }));
+  private cachedCandidates: { expiresAt: number; list: PooledAccountCandidate[] } | null = null;
+  private readonly quotaCacheTtlMs = 15_000;
 
   constructor(accountStore: ProviderAccountStore, secretVault: OasisSecretVault, skillsRoot?: string) {
     this.accountStore = accountStore;
@@ -84,25 +98,54 @@ export class OasisPipelineRouter {
     };
   }
 
-  public assembleSkill(tripDna: TripDnaState): AssembledSkillBundle {
-    return assembleOasisSkillPrompt(tripDna, this.skillsRoot);
+  public assembleSkill(
+    tripDna: TripDnaState,
+    contextSlice: ContextSliceMode = 'full_skill_and_traits',
+  ): AssembledSkillBundle {
+    return assembleOasisSkillPrompt(tripDna, this.skillsRoot, contextSlice);
   }
 
-  public async getAllPooledCandidates(): Promise<PooledAccountCandidate[]> {
+  public getModelCapabilities(): ModelCapabilityProfile[] {
+    return this.capabilities.map((c) => ({ ...c }));
+  }
+
+  public recordObservedTtft(modelId: string, ttftMs: number): void {
+    this.capabilities = this.capabilities.map((c) =>
+      c.modelId === modelId ? recordModelTtftEma(c, ttftMs) : c,
+    );
+  }
+
+  public async routeObjective(input: ObjectiveClassificationInput): Promise<ObjectiveRouteDecision> {
+    const candidates = await this.getAllPooledCandidates();
+    return routeObjectiveToModel({
+      input,
+      candidates,
+      poolStrategy: this.poolStrategy,
+      capabilityProfiles: this.capabilities,
+    });
+  }
+
+  public async getAllPooledCandidates(forceRefresh = false): Promise<PooledAccountCandidate[]> {
+    if (!forceRefresh && this.cachedCandidates && Date.now() < this.cachedCandidates.expiresAt) {
+      return this.cachedCandidates.list;
+    }
     const accounts = this.accountStore.listAccounts();
-    return Promise.all(
+    const list = await Promise.all(
       accounts.map(async (acc) => {
         const driver = DRIVER_REGISTRY[acc.provider];
         const snap = await driver.pollRateLimits(acc.accountId, acc.homeDir);
+        const defaultCap = this.capabilities.find((c) => c.provider === acc.provider);
         return {
           accountId: acc.accountId,
           provider: acc.provider,
-          model: this.routes.deep_concierge.primaryModel,
+          model: defaultCap?.modelId ?? this.routes.deep_concierge.primaryModel,
           windows: snap.windows,
           activeAgents: 0,
         };
       }),
     );
+    this.cachedCandidates = { expiresAt: Date.now() + this.quotaCacheTtlMs, list };
+    return list;
   }
 
   /**

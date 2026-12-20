@@ -20,6 +20,8 @@ const desktopBridge: OasisDesktopBridge = {
     getProfile: (userId: string) => ipcRenderer.invoke('oasis:db:getProfile', userId),
     upsertProfile: (profile: PersistedTravelerProfile) =>
       ipcRenderer.invoke('oasis:db:upsertProfile', profile),
+    appendTelemetry: (event) => ipcRenderer.invoke('oasis:db:appendTelemetry', event),
+    listTelemetry: (limit?: number) => ipcRenderer.invoke('oasis:db:listTelemetry', limit),
   },
   skills: {
     listFiles: () => ipcRenderer.invoke('oasis:skills:listFiles'),

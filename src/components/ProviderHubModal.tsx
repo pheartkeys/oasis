@@ -12,6 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { useOasisStore } from '../store/oasisStore';
+import {
+  classifyObjectiveToTier,
+  DEFAULT_MODEL_CAPABILITIES,
+  evaluateConfidenceCascade,
+  TIER_DISPLAY_META,
+  type ObjectiveKind,
+  type ObjectiveTier,
+} from '../intelligence/objectiveMatrix';
 import type { TripTrait } from '../types/oasis';
 
 type ProviderId = 'claude' | 'codex' | 'antigravity' | 'grok' | 'local_http';
@@ -88,6 +96,10 @@ export function ProviderHubModal() {
   const [apiKeyName, setApiKeyName] = useState('ANTHROPIC_API_KEY');
   const [apiKeyVal, setApiKeyVal] = useState('');
   const [savedKeyNames, setSavedKeyNames] = useState<string[]>([]);
+  const [hubTab, setHubTab] = useState<'accounts' | 'matrix'>('accounts');
+  const [simObjective, setSimObjective] = useState<ObjectiveKind>('command_pill_intent');
+  const [simLocalEnclave, setSimLocalEnclave] = useState(false);
+  const [simConflict, setSimConflict] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -230,17 +242,180 @@ export function ProviderHubModal() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Close Provider Hub"
-            onClick={() => setOpen(false)}
-            className="rounded-full bg-white/10 p-1.5 text-zinc-300 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5 border border-white/10 text-xs">
+              <button
+                type="button"
+                data-testid="provider-hub-tab-accounts"
+                onClick={() => setHubTab('accounts')}
+                className={`rounded-full px-3 py-1 font-medium transition cursor-pointer ${
+                  hubTab === 'accounts'
+                    ? 'bg-amber-400 text-black font-semibold'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                Accounts &amp; Pools
+              </button>
+              <button
+                type="button"
+                data-testid="provider-hub-tab-matrix"
+                onClick={() => setHubTab('matrix')}
+                className={`rounded-full px-3 py-1 font-medium transition cursor-pointer ${
+                  hubTab === 'matrix'
+                    ? 'bg-amber-400 text-black font-semibold'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                Objective Matrix (0/X/Y/Z)
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-label="Close Provider Hub"
+              onClick={() => setOpen(false)}
+              className="rounded-full bg-white/10 p-1.5 text-zinc-300 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="oasis-scroll flex-1 overflow-y-auto p-6 space-y-6">
+          {hubTab === 'matrix' && (() => {
+            const simResult = classifyObjectiveToTier({
+              objective: simObjective,
+              tripDna,
+              requireLocalEnclave: simLocalEnclave,
+            });
+            const cascade = evaluateConfidenceCascade(simResult.assignedTier, {
+              hasConstraintConflict: simConflict,
+              confidence: simConflict ? 0.52 : 0.91,
+            });
+            const effectiveTier: ObjectiveTier = cascade.shouldEscalate
+              ? cascade.nextTier
+              : simResult.assignedTier;
+            const meta = TIER_DISPLAY_META[effectiveTier];
+            return (
+              <div data-testid="objective-routing-matrix" className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {(Object.keys(TIER_DISPLAY_META) as ObjectiveTier[]).map((tKey) => {
+                    const m = TIER_DISPLAY_META[tKey];
+                    const matchingModels = DEFAULT_MODEL_CAPABILITIES.filter(
+                      (c) => c.tier === tKey && (!simLocalEnclave || c.isLocal),
+                    );
+                    return (
+                      <div
+                        key={tKey}
+                        className={`rounded-2xl border p-3.5 space-y-2 ${m.colorClass}`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-xs">{m.badge}</span>
+                          <span className="font-mono-tabular text-[10px] opacity-85">
+                            {m.sliceLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-semibold text-white">{m.title}</div>
+                        <div className="space-y-1">
+                          {tKey === 'tier_0_reflex_zero' ? (
+                            <div className="text-[10px] text-zinc-300">
+                              Local reflex grammar, axis swaps, SaliencePolicyVector (0 tokens)
+                            </div>
+                          ) : matchingModels.length === 0 ? (
+                            <div className="text-[10px] text-rose-200">
+                              No local enclave model for this tier (deterministic fallback)
+                            </div>
+                          ) : (
+                            matchingModels.map((mod) => (
+                              <div
+                                key={mod.modelId}
+                                className="flex items-center justify-between rounded-lg bg-black/45 px-2 py-1 text-[10px]"
+                              >
+                                <span className="truncate font-medium text-white">
+                                  {mod.displayName}
+                                </span>
+                                <span className="font-mono-tabular text-zinc-300 ml-1 shrink-0">
+                                  {mod.avgTtftMs}ms
+                                </span>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Live <2ms Objective Classification & Escalation Tester */}
+                <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      Live &lt;2ms Objective Router Simulator (Zero Router-LLM Call)
+                    </span>
+                    <span className="font-mono-tabular text-[10.5px] text-emerald-300">
+                      Classified in {simResult.latencyMs.toFixed(2)}ms · Coupling{' '}
+                      {simResult.complexityScore.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      aria-label="Test Objective"
+                      value={simObjective}
+                      onChange={(e) => setSimObjective(e.target.value as ObjectiveKind)}
+                      className="rounded-lg bg-black/60 border border-white/15 px-3 py-1.5 text-xs text-white"
+                    >
+                      <option value="reflex_voice">Tier 0 · Reflex Voice / Axis Swap</option>
+                      <option value="vision_ocr">Tier X · Vision OCR / Screenshot Extract</option>
+                      <option value="gds_pnr_extract">Tier X · Raw GDS / PNR Extract</option>
+                      <option value="command_pill_intent">Tier Y · CommandPill 4D Intent</option>
+                      <option value="location_search_expand">Tier Y · Location Search Expand</option>
+                      <option value="mvc_split_stay_arbitrage">Tier Z · MVC 7-Tier Split-Stay</option>
+                      <option value="group_pareto_mediation">Tier Z · Group Pareto Mediation</option>
+                      <option value="disruption_audible">Tier Z · Disruption 2-Option Audible</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={simLocalEnclave}
+                        onChange={(e) => setSimLocalEnclave(e.target.checked)}
+                        className="accent-amber-400"
+                      />
+                      Require Local Enclave Only
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={simConflict}
+                        onChange={(e) => setSimConflict(e.target.checked)}
+                        className="accent-rose-400"
+                      />
+                      Simulate Constraint Conflict (Confidence Cascade)
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-black/55 border border-white/10 px-3.5 py-2.5">
+                    <span className={`rounded-full border px-2.5 py-0.5 font-bold text-[10.5px] ${meta.colorClass}`}>
+                      Routed → {meta.badge}: {meta.title}
+                    </span>
+                    <span className="font-mono-tabular text-[10.5px] text-zinc-300">
+                      Slice: {simResult.contextSlice} (max {simResult.maxContextTokens} tok) · Effort:{' '}
+                      {simResult.thinkingEffort}
+                    </span>
+                    {simResult.promotedToFrontier && (
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-200">
+                        Promoted: {simResult.promotionReason}
+                      </span>
+                    )}
+                    {cascade.shouldEscalate && (
+                      <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200">
+                        Cascade Escalated: {cascade.escalatedReason}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {hubTab === 'accounts' && (<>
           {/* Active Trip DNA & Dynamically Loaded Skill Modules */}
           <div className="rounded-2xl bg-amber-400/10 border border-amber-400/30 p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -527,6 +702,7 @@ export function ProviderHubModal() {
               </div>
             )}
           </div>
+          </>)}
         </div>
       </div>
     </div>

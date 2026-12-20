@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ContextSliceMode } from '../../src/intelligence/objectiveMatrix';
 import type { TripDnaState, TripTrait } from '../../src/types/oasis';
 
 export const TRAIT_MODULE_MAP: Record<TripTrait, string> = {
@@ -25,17 +26,64 @@ export interface AssembledSkillBundle {
   unloadedModules: string[];
   assembledPrompt: string;
   tokenEstimate: number;
+  contextSlice: ContextSliceMode;
 }
 
 /**
  * Dynamically loads `skills/oasis-trip-orchestrator/SKILL.md` and appends ONLY the
  * trait & partner overlay markdown modules matching `tripDna.activeTraits` and
  * `tripDna.partnerOverlays`, leaving inactive modules unloaded.
+ * Respects Tier 0/X/Y/Z `contextSlice` budgets (`schema_only` / `compact_hud` / `full_skill_and_traits`).
  */
 export function assembleOasisSkillPrompt(
   tripDna: TripDnaState,
   skillsRoot = path.resolve(process.cwd(), 'skills/oasis-trip-orchestrator'),
+  contextSlice: ContextSliceMode = 'full_skill_and_traits',
 ): AssembledSkillBundle {
+  const allOptionalModules = [
+    ...Object.values(TRAIT_MODULE_MAP),
+    ...Object.values(PARTNER_MODULE_MAP).flat(),
+  ];
+  const uniqueOptional = Array.from(new Set(allOptionalModules));
+
+  if (contextSlice === 'none') {
+    return {
+      loadedModules: [],
+      unloadedModules: ['SKILL.md', ...uniqueOptional],
+      assembledPrompt: '',
+      tokenEstimate: 0,
+      contextSlice,
+    };
+  }
+
+  if (contextSlice === 'schema_only') {
+    const schemaHeader =
+      'Oasis Tier X Structured Extractor: Return strict JSON conforming to the target schema. Omit conversational prose and chat history.';
+    return {
+      loadedModules: ['schema_only_contract'],
+      unloadedModules: ['SKILL.md', ...uniqueOptional],
+      assembledPrompt: schemaHeader,
+      tokenEstimate: Math.ceil(schemaHeader.length / 4),
+      contextSlice,
+    };
+  }
+
+  if (contextSlice === 'compact_hud') {
+    const compact = [
+      'Oasis Tier Y Fast Intent Contract (<=1200 tokens):',
+      `velocityMode=${tripDna.velocityMode}; scarcityAnchor=${tripDna.scarcityAnchor};`,
+      `activeTraits=[${tripDna.activeTraits.join(', ')}];`,
+      `goals=[${tripDna.tripConstitution.goals.join(', ')}]; pace=${tripDna.tripConstitution.pace};`,
+    ].join(' ');
+    return {
+      loadedModules: ['compact_hud_summary'],
+      unloadedModules: uniqueOptional,
+      assembledPrompt: compact,
+      tokenEstimate: Math.min(1200, Math.ceil(compact.length / 4)),
+      contextSlice,
+    };
+  }
+
   const sections: string[] = [];
   const loadedModules: string[] = [];
 
@@ -75,11 +123,6 @@ export function assembleOasisSkillPrompt(
     }
   }
 
-  const allOptionalModules = [
-    ...Object.values(TRAIT_MODULE_MAP),
-    ...Object.values(PARTNER_MODULE_MAP).flat(),
-  ];
-  const uniqueOptional = Array.from(new Set(allOptionalModules));
   const unloadedModules = uniqueOptional.filter((m) => !loadedModules.includes(m));
 
   const assembledPrompt = sections.join('');
@@ -88,5 +131,6 @@ export function assembleOasisSkillPrompt(
     unloadedModules,
     assembledPrompt,
     tokenEstimate: Math.ceil(assembledPrompt.length / 4),
+    contextSlice,
   };
 }

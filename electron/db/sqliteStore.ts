@@ -40,6 +40,13 @@ export interface PipelineSessionRecord {
   updatedAt: number;
 }
 
+export interface TelemetryEventRecord {
+  id: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  createdAt: number;
+}
+
 export class OasisSqliteStore {
   private readonly db: DatabaseSync;
   public readonly dbPath: string;
@@ -133,6 +140,15 @@ export class OasisSqliteStore {
         snapshot_base64 TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS telemetry_events (
+        id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_telemetry_events_type_time ON telemetry_events(event_type, created_at DESC);
     `);
   }
 
@@ -428,6 +444,45 @@ export class OasisSqliteStore {
       .get(roomId) as { snapshot_base64: string } | undefined;
     if (!row) return null;
     return new Uint8Array(Buffer.from(row.snapshot_base64, 'base64'));
+  }
+
+  public appendTelemetryEvent(event: TelemetryEventRecord, maxRetained = 2000): void {
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO telemetry_events (id, event_type, payload_json, created_at)
+        VALUES (?, ?, ?, ?)
+      `)
+      .run(event.id, event.eventType, JSON.stringify(event.payload), event.createdAt || Date.now());
+
+    // Enforce bounded local storage retention
+    this.db
+      .prepare(`
+        DELETE FROM telemetry_events
+        WHERE id NOT IN (
+          SELECT id FROM telemetry_events ORDER BY created_at DESC LIMIT ?
+        )
+      `)
+      .run(Math.max(100, maxRetained));
+  }
+
+  public listTelemetryEvents(limit = 200, eventType?: string): TelemetryEventRecord[] {
+    const safeLimit = Math.max(1, Math.min(2000, limit));
+    const rows = eventType
+      ? (this.db
+          .prepare(
+            'SELECT * FROM telemetry_events WHERE event_type = ? ORDER BY created_at DESC LIMIT ?',
+          )
+          .all(eventType, safeLimit) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM telemetry_events ORDER BY created_at DESC LIMIT ?')
+          .all(safeLimit) as Array<Record<string, unknown>>);
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      eventType: String(r.event_type),
+      payload: JSON.parse(String(r.payload_json)),
+      createdAt: Number(r.created_at),
+    }));
   }
 
   public close(): void {

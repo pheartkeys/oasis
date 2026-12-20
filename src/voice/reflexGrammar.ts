@@ -1,5 +1,6 @@
 import { commandBus } from '../core/commandBus';
 import { parse4DSearchIntent } from '../core/intentParser';
+import { analyticsService } from '../services/analyticsService';
 import { useOasisStore } from '../store/oasisStore';
 
 export type ReflexActionType =
@@ -358,6 +359,14 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
     title: `Reflex Voice (${match.latencyMs}ms)`,
     body: `${match.action.replace(/_/g, ' ')} — "${clean}"`,
     channel: 'voice',
+  });
+
+  analyticsService.recordModelRouted({
+    tier: 'tier_0_reflex_zero',
+    objective: 'reflex_voice',
+    modelId: 'local-reflex-grammar',
+    ttftMs: match.latencyMs,
+    contextTokens: 0,
   });
 
   return match;

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Award,
+  BarChart3,
   Briefcase,
   Compass,
   Cpu,
@@ -136,6 +137,7 @@ export function SpatialHud() {
   const setMinimapOpen = useOasisStore((s) => s.setMinimapOpen);
   const setProviderHubOpen = useOasisStore((s) => s.setProviderHubOpen);
   const setLoyaltyModalOpen = useOasisStore((s) => s.setLoyaltyModalOpen);
+  const setAnalyticsModalOpen = useOasisStore((s) => s.setAnalyticsModalOpen);
   const tripDna = useOasisStore((s) => s.tripDna);
   const tripDock = useOasisStore((s) => s.tripDock);
   const canvasScope = useOasisStore((s) => s.canvasScope);
@@ -936,12 +938,25 @@ export function SpatialHud() {
           {/* BYOS Provider Hub Trigger */}
           <button
             type="button"
+            data-testid="open-provider-hub-btn"
             onClick={() => setProviderHubOpen(true)}
             title={`BYOS Multi-Model AI Hub · Active Trip DNA: ${tripDna.velocityMode}`}
             className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
           >
             <Cpu className="h-3.5 w-3.5 text-amber-300" />
             <span className="hidden lg:inline">BYOS AI</span>
+          </button>
+
+          {/* Local-First Analytics & 4-Tier Routing Inspector Trigger */}
+          <button
+            type="button"
+            data-testid="open-analytics-btn"
+            onClick={() => setAnalyticsModalOpen(true)}
+            title="Local-First Analytics & 4-Tier Objective Routing Telemetry"
+            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
+            <span className="hidden xl:inline">Analytics</span>
           </button>
 
           {/* Loyalty & Partner Overlays Trigger */}

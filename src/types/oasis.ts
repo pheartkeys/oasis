@@ -483,6 +483,15 @@ export interface OasisDesktopBridge {
     deleteSegment: (segmentId: string) => Promise<{ ok: boolean }>;
     getProfile: (userId: string) => Promise<PersistedTravelerProfile | null>;
     upsertProfile: (profile: PersistedTravelerProfile) => Promise<{ ok: boolean }>;
+    appendTelemetry?: (event: {
+      id: string;
+      eventType: string;
+      payload: Record<string, unknown>;
+      createdAt: number;
+    }) => Promise<{ ok: boolean }>;
+    listTelemetry?: (limit?: number) => Promise<
+      Array<{ id: string; eventType: string; payload: Record<string, unknown>; createdAt: number }>
+    >;
   };
   skills: {
     listFiles: () => Promise<string[]>;

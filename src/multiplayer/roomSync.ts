@@ -113,6 +113,9 @@ export class RoomSyncManager {
   private stateListeners = new Set<(snap: RoomDurableSnapshot) => void>();
   private presenceListeners = new Set<(peers: PeerPresence[]) => void>();
   private lastPresenceSentAt = 0;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private snapshotPersister: ((snap: RoomDurableSnapshot) => void) | null = null;
+  private persistDebounceMs = 300;
 
   constructor(
     roomCode: string,
@@ -472,9 +475,36 @@ export class RoomSyncManager {
     return () => this.presenceListeners.delete(listener);
   }
 
+  public attachSnapshotPersistence(
+    persister: (snap: RoomDurableSnapshot) => void,
+    debounceMs = 300,
+  ): () => void {
+    this.snapshotPersister = persister;
+    this.persistDebounceMs = Math.max(50, debounceMs);
+    return () => {
+      if (this.persistTimer) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+      }
+      this.snapshotPersister = null;
+    };
+  }
+
+  private scheduleDurableSnapshot(): void {
+    if (!this.snapshotPersister) return;
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      if (this.snapshotPersister) {
+        this.snapshotPersister(this.getSnapshot());
+      }
+    }, this.persistDebounceMs);
+  }
+
   private emitState(): void {
     const snap = this.getSnapshot();
     for (const l of this.stateListeners) l(snap);
+    this.scheduleDurableSnapshot();
   }
 
   private emitPresence(): void {
@@ -483,6 +513,10 @@ export class RoomSyncManager {
   }
 
   public destroy(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
     this.channel?.close();
     this.ws?.close();
     this.externalProvider?.disconnect();

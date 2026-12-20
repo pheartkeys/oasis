@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { A11yMirror } from './components/A11yMirror';
 import { AdvisorLedgerModal } from './components/AdvisorLedgerModal';
 import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
+import { AnalyticsInspectorModal } from './components/AnalyticsInspectorModal';
 import { CommandPill } from './components/CommandPill';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
@@ -64,6 +65,7 @@ export function App() {
       <ConciergeCommsDrawer />
       <AdvisorWorkspaceDrawer />
       <AdvisorLedgerModal />
+      <AnalyticsInspectorModal />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

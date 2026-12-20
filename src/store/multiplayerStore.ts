@@ -145,9 +145,27 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set, get) => (
       mgr.castVote('hero-alaskan-glacier-cruise', 'upvote', 'peer-marcus', true);
     }
 
+    const unsubPersist = mgr.attachSnapshotPersistence((durableSnap) => {
+      if (typeof window === 'undefined') return;
+      try {
+        window.localStorage?.setItem(
+          `oasis:yjs-room:${durableSnap.roomCode}`,
+          JSON.stringify({
+            votes: durableSnap.votes,
+            comments: durableSnap.comments,
+            polls: durableSnap.polls,
+            updatedAt: Date.now(),
+          }),
+        );
+      } catch {
+        // Non-fatal in private browsing
+      }
+    }, 350);
+
     return () => {
       unsubState();
       unsubPresence();
+      unsubPersist();
     };
   },
 

@@ -31,6 +31,7 @@ import {
   DEFAULT_CURATED_PREFERRED_IDS,
 } from '../services/curatedLibrary';
 import { offlineVault } from '../services/offlineVault';
+import { analyticsService } from '../services/analyticsService';
 import { buildOnTripTimeline } from '../services/onTripEngine';
 import { useConciergeStore } from './conciergeStore';
 import { computeMaxGridScale, stageToNumericLod, type LodStage } from '../utils/lod';
@@ -74,6 +75,7 @@ interface OasisStoreState {
   calendarBusyWindows: CalendarBusyWindow[];
   providerHubOpen: boolean;
   loyaltyModalOpen: boolean;
+  analyticsModalOpen: boolean;
   items: TravelItem[];
   camera: CameraState;
   committedScale: number;
@@ -210,6 +212,7 @@ interface OasisStoreState {
   addCalendarBusyWindows: (windows: CalendarBusyWindow[]) => void;
   setProviderHubOpen: (open: boolean) => void;
   setLoyaltyModalOpen: (open: boolean) => void;
+  setAnalyticsModalOpen: (open: boolean) => void;
   addCustomItems: (newItems: TravelItem[]) => void;
   importConfirmedSegment: (segment: Omit<TripDockSegment, 'segmentId'>) => void;
   hydrateCanonicalState: () => Promise<void>;
@@ -256,6 +259,7 @@ const INITIAL_LOYALTY_WALLET: LoyaltyWalletState = {
 };
 
 const LOCAL_STORAGE_KEY = 'oasis:canonical-room:v1';
+let persistCanonicalTimer: ReturnType<typeof setTimeout> | null = null;
 
 const INITIAL_SALIENCE_POLICY: SaliencePolicyVector = compileSaliencePolicy({
   tripDna: INITIAL_TRIP_DNA,
@@ -322,6 +326,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   calendarBusyWindows: [],
   providerHubOpen: false,
   loyaltyModalOpen: false,
+  analyticsModalOpen: false,
   items: TRAVEL_CATALOG,
   camera: INITIAL_CAMERA,
   committedScale: 0.92,
@@ -739,6 +744,11 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
       body: `${audible.headline} — timeline & vendor actions synced to group room.`,
       channel: 'system',
     });
+    analyticsService.record('audible_applied', {
+      audibleId: audible.id,
+      disruptionKind: st.activeDisruption?.kind ?? 'unknown',
+      fareDeltaUsd: audible.fareDeltaUsd,
+    });
     return { ok: true, status: 'applied' };
   },
 
@@ -1054,6 +1064,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
 
   setProviderHubOpen: (providerHubOpen) => set({ providerHubOpen }),
   setLoyaltyModalOpen: (loyaltyModalOpen) => set({ loyaltyModalOpen }),
+  setAnalyticsModalOpen: (analyticsModalOpen) => set({ analyticsModalOpen }),
 
   addCustomItems: (newItems) => {
     if (newItems.length === 0) return;
@@ -1168,52 +1179,58 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   },
 
   persistCanonicalState: () => {
-    const st = get();
-    const roomRecord: PersistedTripRoomRecord = {
-      id: st.roomId,
-      title: 'Oasis Active Trip Room',
-      mode: st.viewMode,
-      axisConfig: {
-        xAxis: st.xAxis,
-        yAxis: st.yAxis,
-        effectiveCostMode: st.effectiveCostMode,
-      },
-      sharedFilters: {
-        searchQuery: st.searchQuery,
-        searchMode: st.searchMode,
-        scopedRegion: st.scopedRegion,
-      },
-      tripDna: st.tripDna,
-      updatedAt: Date.now(),
-    };
-
-    if (typeof window !== 'undefined' && window.oasisDesktop?.db) {
-      void window.oasisDesktop.db.upsertRoom(roomRecord);
-      void window.oasisDesktop.db.upsertProfile({
-        userId: 'local-traveler',
-        role: st.viewMode === 'advisor_pro' ? 'advisor' : 'organizer',
-        hardConstraints: {},
-        softPreferences: { pace: st.tripConstitution.pace },
-        loyaltyProfiles: st.loyaltyWallet,
+    if (typeof window === 'undefined') return;
+    // Debounce high-frequency mutations (sliders, bulk edits) to protect 60fps Lane 1 & SQLite WAL
+    if (persistCanonicalTimer) clearTimeout(persistCanonicalTimer);
+    persistCanonicalTimer = setTimeout(() => {
+      persistCanonicalTimer = null;
+      const st = get();
+      const roomRecord: PersistedTripRoomRecord = {
+        id: st.roomId,
+        title: 'Oasis Active Trip Room',
+        mode: st.viewMode,
+        axisConfig: {
+          xAxis: st.xAxis,
+          yAxis: st.yAxis,
+          effectiveCostMode: st.effectiveCostMode,
+        },
+        sharedFilters: {
+          searchQuery: st.searchQuery,
+          searchMode: st.searchMode,
+          scopedRegion: st.scopedRegion,
+        },
+        tripDna: st.tripDna,
         updatedAt: Date.now(),
-      });
-      return;
-    }
+      };
 
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.setItem(
-          LOCAL_STORAGE_KEY,
-          JSON.stringify({
-            room: roomRecord,
-            tripDock: st.tripDock,
-            loyaltyWallet: st.loyaltyWallet,
-          }),
-        );
-      } catch {
-        // Ignore quota errors in private browsing
+      if (window.oasisDesktop?.db) {
+        void window.oasisDesktop.db.upsertRoom(roomRecord);
+        void window.oasisDesktop.db.upsertProfile({
+          userId: 'local-traveler',
+          role: st.viewMode === 'advisor_pro' ? 'advisor' : 'organizer',
+          hardConstraints: {},
+          softPreferences: { pace: st.tripConstitution.pace },
+          loyaltyProfiles: st.loyaltyWallet,
+          updatedAt: Date.now(),
+        });
+        return;
       }
-    }
+
+      if (window.localStorage) {
+        try {
+          window.localStorage.setItem(
+            LOCAL_STORAGE_KEY,
+            JSON.stringify({
+              room: roomRecord,
+              tripDock: st.tripDock,
+              loyaltyWallet: st.loyaltyWallet,
+            }),
+          );
+        } catch {
+          // Ignore quota errors in private browsing
+        }
+      }
+    }, 250);
   },
 
   pinToTrip: (segment) => {
