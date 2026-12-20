@@ -23,6 +23,7 @@ import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { ParticipantRole } from '../multiplayer/roomSync';
+import { VoiceHuddleBar } from './VoiceHuddleBar';
 import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
 
 const AXIS_OPTIONS: AxisKey[] = [
@@ -79,6 +80,8 @@ export function SpatialHud() {
   const constitutionOpen = useOasisStore((s) => s.constitutionOpen);
   const minimapOpen = useOasisStore((s) => s.minimapOpen);
   const guideModeActive = useOasisStore((s) => s.guideModeActive);
+  const agentExecutionMode = useOasisStore((s) => s.agentExecutionMode);
+  const setAgentExecutionMode = useOasisStore((s) => s.setAgentExecutionMode);
   const notifications = useOasisStore((s) => s.notifications);
 
   const setXAxis = useOasisStore((s) => s.setXAxis);
@@ -470,19 +473,30 @@ export function SpatialHud() {
             <span className="hidden xl:inline">Loyalty</span>
           </button>
 
-          {/* Guide Mode Toggle (Skydive/Freefall non-mutating spotlight preview) */}
+          {/* Drop-In WebRTC Voice Huddle Pill */}
+          <VoiceHuddleBar />
+
+          {/* Guide Mode vs Drive Mode Toggle (Skydive/Freefall) */}
           <button
             type="button"
-            onClick={handleToggleGuideDemo}
-            title="Toggle AI Guide Mode spotlight callouts"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              guideModeActive
-                ? 'border-amber-400 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.3)]'
-                : 'text-zinc-300 hover:text-white'
+            onClick={() => {
+              const next = agentExecutionMode === 'guide' ? 'drive' : 'guide';
+              setAgentExecutionMode(next);
+              if (next === 'guide') handleToggleGuideDemo();
+            }}
+            title="Switch Skydive/Freefall Agent Mode between Guide (non-mutating highlights) and Drive"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              agentExecutionMode === 'drive'
+                ? 'border-amber-400 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.25)]'
+                : guideModeActive
+                  ? 'border-amber-400/70 text-amber-300'
+                  : 'text-zinc-300 hover:text-white'
             }`}
           >
             <Target className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Guide</span>
+            <span className="hidden sm:inline">
+              {agentExecutionMode === 'drive' ? 'Drive' : 'Guide'}
+            </span>
           </button>
 
           {/* Reset View */}

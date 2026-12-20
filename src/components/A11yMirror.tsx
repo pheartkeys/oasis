@@ -1,23 +1,26 @@
 import { useMemo } from 'react';
-import { LOD_LABELS } from '../core/lod';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { TravelItem } from '../types/oasis';
 
 /**
  * Mirrored Semantic Accessibility Tree (Visible Tiles Only):
- * Maintains a lightweight, synchronized ARIA grid for currently visible tiles so
- * OS accessibility tools and Skydive / Freefall desktop agents can inspect and
- * act on cards deterministically without fragile pixel-scraping vision loops.
+ * Maintains a lightweight, synchronized ARIA grid for currently visible tiles exposing
+ * 6-stage LOD tier, vote counts, and active polls so Skydive / Freefall desktop agents
+ * can inspect cards deterministically without fragile pixel-scraping vision loops.
  */
 export function A11yMirror() {
   const layout = useOasisStore((s) => s.layout);
   const items = useOasisStore((s) => s.items);
   const camera = useOasisStore((s) => s.camera);
   const viewport = useOasisStore((s) => s.viewport);
-  const lod = useOasisStore((s) => s.lod);
+  const lodStage = useOasisStore((s) => s.lodStage);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
+
+  const votesByItem = useMultiplayerStore((s) => s.votesByItem);
+  const pollsByItem = useMultiplayerStore((s) => s.pollsByItem);
 
   const itemsById = useMemo(() => {
     const m = new Map<string, TravelItem>();
@@ -40,6 +43,9 @@ export function A11yMirror() {
       centerX: number;
       centerY: number;
       reason: string;
+      upvotes: number;
+      vetoes: number;
+      pollSummary: string;
     }> = [];
 
     for (const tile of layout.tiles) {
@@ -62,6 +68,8 @@ export function A11yMirror() {
         }
         const item = itemsById.get(rect.id);
         if (!item) continue;
+        const vote = votesByItem[item.id];
+        const activePoll = pollsByItem[item.id]?.[0];
         list.push({
           id: item.id,
           title: item.title,
@@ -71,17 +79,31 @@ export function A11yMirror() {
           centerX: rect.x + rect.width / 2,
           centerY: rect.y + rect.height / 2,
           reason: rect.scoreReasons[0] ?? '',
+          upvotes: vote?.upvotes.length ?? 0,
+          vetoes: vote?.vetoes.length ?? 0,
+          pollSummary: activePoll ? `active poll: ${activePoll.question}` : '',
         });
       }
     }
 
     return list.sort((a, b) => a.rank - b.rank).slice(0, 48);
-  }, [camera.scale, camera.x, camera.y, effectiveCostMode, itemsById, layout.tiles, viewport.height, viewport.width]);
+  }, [
+    camera.scale,
+    camera.x,
+    camera.y,
+    effectiveCostMode,
+    itemsById,
+    layout.tiles,
+    pollsByItem,
+    viewport.height,
+    viewport.width,
+    votesByItem,
+  ]);
 
   return (
     <div
       role="grid"
-      aria-label={`Oasis 4D Spatial Mosaic — ${visibleEntries.length} visible tiles at ${LOD_LABELS[lod].short}`}
+      aria-label={`Oasis 4D Spatial Mosaic — ${visibleEntries.length} visible tiles at ${lodStage}`}
       aria-rowcount={1}
       aria-colcount={visibleEntries.length}
       className="pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-[0.001]"
@@ -93,11 +115,11 @@ export function A11yMirror() {
             role="gridcell"
             tabIndex={idx === 0 ? 0 : -1}
             data-a11y-item-id={entry.id}
-            aria-label={`${entry.title}, ${entry.location}, $${entry.price.toLocaleString()}, priority rank ${entry.rank}, ${LOD_LABELS[lod].short}${entry.reason ? `, ${entry.reason}` : ''}`}
+            aria-label={`${entry.title}, ${entry.location}, $${entry.price.toLocaleString()}, priority rank ${entry.rank}, ${lodStage}, ${entry.upvotes} upvotes, ${entry.vetoes} vetoes${entry.pollSummary ? `, ${entry.pollSummary}` : ''}${entry.reason ? `, ${entry.reason}` : ''}`}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                const targetScale = 2.45;
+                const targetScale = 2.75;
                 requestCameraGlide({
                   x: viewport.width / 2 - entry.centerX * targetScale,
                   y: viewport.height / 2 - entry.centerY * targetScale,
@@ -109,7 +131,7 @@ export function A11yMirror() {
               }
             }}
           >
-            {entry.title} — ${entry.price.toLocaleString()} (Rank #{entry.rank})
+            {entry.title} — ${entry.price.toLocaleString()} ({lodStage}, Rank #{entry.rank})
           </div>
         ))}
       </div>

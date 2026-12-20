@@ -1,6 +1,9 @@
 import { commandBus } from './commandBus';
 import { parse4DSearchIntent } from './intentParser';
+import { compileAnonymousRoomRule, resolveGroupDeadlock } from '../services/groupMediator';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
+import { LOD_STAGE_META, type LodStage } from '../utils/lod';
 import type { AxisKey, GuideCallout, LodLevel, SearchMode, TripDnaState } from '../types/oasis';
 
 export interface McpSetAxesArgs {
@@ -54,6 +57,19 @@ export interface OasisMcpBridge {
     lod: LodLevel;
   }>;
   set_trip_dna: (args: McpSetTripDnaArgs) => { ok: boolean; errors?: string[] };
+  zoom_to_stage: (args: { itemId?: string; stage: LodStage }) => { ok: boolean; stage?: LodStage; reason?: string };
+  cast_vote: (args: { itemId: string; voteType: 'upvote' | 'veto' | 'clear' }) => { ok: boolean; reason?: string };
+  add_card_comment: (args: { itemId: string; text: string }) => { ok: boolean; reason?: string };
+  submit_private_constraint: (args: {
+    maxPerNightUsd?: number;
+    maxTotalBudgetUsd?: number;
+    restWindowNote?: string;
+  }) => { ok: boolean; summaryLabel?: string };
+  mediate_group_split: (args?: { campADesire?: string; campBDesire?: string }) => {
+    ok: boolean;
+    paretoBridgeItemIds: string[];
+  };
+  set_agent_execution_mode: (args: { mode: 'guide' | 'drive' }) => { ok: boolean; mode: 'guide' | 'drive' };
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -295,6 +311,98 @@ export function createOasisMcpBridge(): OasisMcpBridge {
         { tripDna },
       );
       return decision.accepted ? res : { ok: false, errors: [decision.reason ?? 'Preempted'] };
+    },
+
+    zoom_to_stage({ itemId, stage }) {
+      const store = useOasisStore.getState();
+      const meta = LOD_STAGE_META[stage];
+      if (!meta) return { ok: false, reason: `Unknown stage: ${stage}` };
+
+      const targetRect = itemId ? store.layout.rectsById[itemId] : undefined;
+      const cx = targetRect ? targetRect.x + targetRect.width / 2 : (store.viewport.width / 2 - store.camera.x) / store.camera.scale;
+      const cy = targetRect ? targetRect.y + targetRect.height / 2 : (store.viewport.height / 2 - store.camera.y) / store.camera.scale;
+
+      // In Guide Mode, highlight the target item instead of mutating deep booking focus unless Drive Mode is enabled
+      if (store.agentExecutionMode === 'guide' && targetRect && meta.numericLod >= 3) {
+        store.setGuideCallouts([
+          {
+            id: `guide-stage-${Date.now()}`,
+            itemId: targetRect.id,
+            label: `Guide -> ${stage}`,
+            note: 'Switch to Drive Mode to auto-open workbench',
+            createdAt: Date.now(),
+          },
+        ]);
+        return { ok: true, stage };
+      }
+
+      const decision = commandBus.dispatch('ai_mcp', 'ZOOM_TO_LOD', () => {
+        store.requestCameraGlide({
+          x: store.viewport.width / 2 - cx * meta.targetScale,
+          y: store.viewport.height / 2 - cy * meta.targetScale,
+          scale: meta.targetScale,
+          source: 'ai_mcp',
+          durationMs: 440,
+        });
+        store.setLodStage(stage);
+        if (targetRect && meta.numericLod >= 3) {
+          store.setFocusedItem(targetRect.id, meta.numericLod === 4 ? 4 : 3, 'mcp');
+        } else if (meta.numericLod < 3) {
+          store.setFocusedItem(null);
+        }
+      });
+      return { ok: decision.accepted, stage, reason: decision.reason };
+    },
+
+    cast_vote({ itemId, voteType }) {
+      return useMultiplayerStore.getState().castVote(itemId, voteType);
+    },
+
+    add_card_comment({ itemId, text }) {
+      return useMultiplayerStore.getState().addComment(itemId, text);
+    },
+
+    submit_private_constraint(args) {
+      const mp = useMultiplayerStore.getState();
+      mp.addPrivateSubmission({
+        submissionId: `mcp-whisp-${Date.now()}`,
+        userId: mp.localUser.userId,
+        maxPerNightUsd: args.maxPerNightUsd,
+        maxTotalBudgetUsd: args.maxTotalBudgetUsd,
+        restWindowNote: args.restWindowNote,
+        createdAt: Date.now(),
+      });
+      const policy = compileAnonymousRoomRule(useMultiplayerStore.getState().privateSubmissions);
+      return { ok: true, summaryLabel: policy.summaryLabel };
+    },
+
+    mediate_group_split(args) {
+      const oasis = useOasisStore.getState();
+      const mp = useMultiplayerStore.getState();
+      const policy = compileAnonymousRoomRule(mp.privateSubmissions);
+      const plan = resolveGroupDeadlock({
+        catalog: oasis.items,
+        policy,
+        memberNames: mp.travelerOrigins.map((o) => o.name),
+        campADesire: args?.campADesire,
+        campBDesire: args?.campBDesire,
+      });
+      mp.addSplitBlock(plan.splitAndRejoinBlock);
+      oasis.setGuideCallouts(
+        plan.paretoBridgeItemIds.slice(0, 2).map((id, idx) => ({
+          id: `mcp-pareto-${idx}`,
+          itemId: id,
+          label: `Pareto Bridge #${idx + 1}`,
+          note: plan.paretoSummary,
+          createdAt: Date.now(),
+        })),
+      );
+      return { ok: true, paretoBridgeItemIds: plan.paretoBridgeItemIds };
+    },
+
+    set_agent_execution_mode({ mode }) {
+      useOasisStore.getState().setAgentExecutionMode(mode);
+      return { ok: true, mode };
     },
   };
 }

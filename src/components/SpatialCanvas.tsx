@@ -15,6 +15,7 @@ import {
   OffscreenCollaboratorRadarPips,
   WorldCollaboratorCursors,
 } from './CollaboratorLayer';
+import { CardThreadPanel } from './CardThreadPanel';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
 
 const MIN_SCALE = 0.4;
@@ -979,6 +980,7 @@ export function SpatialCanvas() {
                   onToggleWatchlist={toggleWatchlist}
                   onHoverChange={setHoveredItemId}
                   voteSummarySlot={voteSummarySlot}
+                  threadSlot={<CardThreadPanel itemId={item.id} stage={cardStage} />}
                 />
               );
             })}
@@ -1084,6 +1086,7 @@ export function SpatialCanvas() {
         neighbors={focusedNeighbors}
         onShiftNeighbor={handleShiftNeighbor}
         onContinuousZoomWheel={handleZoomWheelEvent}
+        lod3ExtraPanel={(activeItem) => <CardThreadPanel itemId={activeItem.id} stage="LOD 3" />}
       />
     </div>
   );

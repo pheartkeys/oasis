@@ -73,6 +73,7 @@ interface OasisStoreState {
   constitutionOpen: boolean;
   minimapOpen: boolean;
   guideModeActive: boolean;
+  agentExecutionMode: 'guide' | 'drive';
   guideCallouts: GuideCallout[];
   voiceListening: boolean;
   voiceTranscript: string;
@@ -124,6 +125,7 @@ interface OasisStoreState {
   setConstitutionOpen: (open: boolean) => void;
   setMinimapOpen: (open: boolean) => void;
   setGuideModeActive: (active: boolean) => void;
+  setAgentExecutionMode: (mode: 'guide' | 'drive') => void;
   setGuideCallouts: (callouts: GuideCallout[]) => void;
   clearGuideCallouts: () => void;
   setVoiceState: (listening: boolean, transcript?: string) => void;
@@ -228,6 +230,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   constitutionOpen: false,
   minimapOpen: true,
   guideModeActive: false,
+  agentExecutionMode: 'guide',
   guideCallouts: [],
   voiceListening: false,
   voiceTranscript: '',
@@ -761,6 +764,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   setConstitutionOpen: (constitutionOpen) => set({ constitutionOpen }),
   setMinimapOpen: (minimapOpen) => set({ minimapOpen }),
   setGuideModeActive: (guideModeActive) => set({ guideModeActive }),
+  setAgentExecutionMode: (agentExecutionMode) => set({ agentExecutionMode }),
   setGuideCallouts: (guideCallouts) => set({ guideCallouts, guideModeActive: guideCallouts.length > 0 }),
   clearGuideCallouts: () => set({ guideCallouts: [], guideModeActive: false }),
 

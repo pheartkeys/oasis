@@ -332,3 +332,91 @@ class VoiceSessionController {
 }
 
 export const voiceController = new VoiceSessionController();
+
+/**
+ * 250ms Speculative Transcript Stabilizer:
+ * Pre-warms cached search metadata silently on partial transcripts without thrashing the
+ * visual layout, committing a single animated treemap reflow once speech stabilizes.
+ */
+export class SpeculativeTranscriptStabilizer {
+  private readonly stabilizeMs: number;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private latestPartial = '';
+  private prewarmedQueries: string[] = [];
+  private readonly onPrewarm: (partial: string) => void;
+  private readonly onCommit: (finalTranscript: string) => void;
+
+  constructor(
+    onPrewarm: (partial: string) => void,
+    onCommit: (finalTranscript: string) => void,
+    stabilizeMs = 250,
+  ) {
+    this.onPrewarm = onPrewarm;
+    this.onCommit = onCommit;
+    this.stabilizeMs = stabilizeMs;
+  }
+
+  public pushPartial(transcript: string): void {
+    const clean = transcript.trim();
+    if (!clean) return;
+    this.latestPartial = clean;
+    this.prewarmedQueries.push(clean);
+    this.onPrewarm(clean);
+
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.onCommit(this.latestPartial);
+    }, this.stabilizeMs);
+  }
+
+  public getPrewarmedCount(): number {
+    return this.prewarmedQueries.length;
+  }
+
+  public cancel(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+}
+
+/**
+ * Loads `/vadWorklet.js` inside a dedicated Lane 3 AudioWorklet to detect speech
+ * barge-in off the 60-120fps main thread and preempt lower-priority AI/MCP glides.
+ */
+export async function attachLane3VadWorklet(): Promise<() => void> {
+  if (
+    typeof window === 'undefined' ||
+    typeof AudioContext === 'undefined' ||
+    !navigator.mediaDevices?.getUserMedia
+  ) {
+    return () => {};
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new AudioContext();
+    await ctx.audioWorklet.addModule('/vadWorklet.js');
+    const source = ctx.createMediaStreamSource(stream);
+    const vadNode = new AudioWorkletNode(ctx, 'oasis-vad-processor');
+    vadNode.port.onmessage = (ev: MessageEvent<{ type: string; rms: number }>) => {
+      if (ev.data?.type === 'speech_start') {
+        commandBus.dispatch('voice', 'CANCEL_AUTOMATION', () => {
+          useOasisStore.getState().clearPendingGlide();
+        });
+      }
+    };
+    source.connect(vadNode);
+
+    return () => {
+      vadNode.disconnect();
+      source.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      void ctx.close().catch(() => {});
+    };
+  } catch {
+    return () => {};
+  }
+}

@@ -117,6 +117,76 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'zoom_to_stage',
+    description: 'Zoom directly to a 6-stage semantic zoom level (LOD 0, LOD 1, LOD 2A, LOD 2B, LOD 3, LOD 4).',
+    inputSchema: {
+      type: 'object',
+      required: ['stage'],
+      properties: {
+        itemId: { type: 'string' },
+        stage: { type: 'string', enum: ['LOD 0', 'LOD 1', 'LOD 2A', 'LOD 2B', 'LOD 3', 'LOD 4'] },
+      },
+    },
+  },
+  {
+    name: 'cast_vote',
+    description: 'Cast an upvote, veto, or clear vote on a mosaic card in the CRDT multiplayer room.',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId', 'voteType'],
+      properties: {
+        itemId: { type: 'string' },
+        voteType: { type: 'string', enum: ['upvote', 'veto', 'clear'] },
+      },
+    },
+  },
+  {
+    name: 'add_card_comment',
+    description: 'Append a card-anchored comment to a mosaic item in Yjs CRDT state.',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId', 'text'],
+      properties: {
+        itemId: { type: 'string' },
+        text: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'submit_private_constraint',
+    description: 'Whisper an anonymous personal budget cap or pacing need to the Neutral Group Mediator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        maxPerNightUsd: { type: 'number' },
+        maxTotalBudgetUsd: { type: 'number' },
+        restWindowNote: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'mediate_group_split',
+    description: 'Generate Pareto Bridge highlights and a Split-and-Rejoin parallel timeline block.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        campADesire: { type: 'string' },
+        campBDesire: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'set_agent_execution_mode',
+    description: 'Switch Skydive/Freefall agent execution between non-mutating Guide Mode and Drive Mode.',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['guide', 'drive'] },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {
