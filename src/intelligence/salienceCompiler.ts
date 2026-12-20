@@ -7,6 +7,7 @@ import type {
   TripConstitution,
   TripDnaState,
   TripDockSegment,
+  ViewMode,
 } from '../types/oasis';
 
 /**
@@ -49,7 +50,12 @@ export type MicroWidgetId =
   | 'TraitPhysicsRow'
   | 'MultiOriginSpreadBadge'
   | 'VillaBedroomEquityBadge'
-  | 'InlineMicroPoll';
+  | 'InlineMicroPoll'
+  | 'LiveCountdownEtaRow'
+  | 'ScannableQrPassWidget'
+  | 'LocalLanguageTaxiCard'
+  | 'MultilingualAllergyCard'
+  | 'MvcVillaUtilityNote';
 
 export interface AttributionChip {
   key: string;
@@ -116,6 +122,7 @@ export interface PrivateConstraintInput {
 export interface SalienceCompileInput {
   tripDna: TripDnaState;
   constitution: TripConstitution;
+  viewMode?: ViewMode;
   parsedIntent?: ParsedSearchIntent | null;
   loyaltyWallet?: LoyaltyWalletState | null;
   tripDock?: TripDockSegment[];
@@ -460,28 +467,48 @@ export function compileSaliencePolicy(input: SalienceCompileInput): SaliencePoli
     : { coreFitRatio: 0.65, paretoContrastRatio: 0.22, opportunityProbeRatio: 0.13 };
 
   // 8. Sub-Card Micro-Widget Salience Weights (drives Pixel-Knapsack Solver)
+  const isOnTrip = input.viewMode === 'on_trip';
   const widgetSalience: Record<MicroWidgetId, number> = {
-    AttributionSteeringBar: 0.96,
-    ScrubbablePhotoStrip: isCrisis ? 0.25 : 0.62,
-    DateFlexSparkline: isCrisis ? 0.15 : tightResourceRunway ? 0.91 : 0.74,
-    MiniNeighborhoodMap: hasBleisure ? 0.88 : isCrisis ? 0.86 : 0.68,
-    DualValuationLedger:
-      abound || input.effectiveCostMode || tightResourceRunway ? 0.94 : 0.72,
-    MvcSplitStayPill:
-      abound || traits.has('vacation_ownership') ? 0.98 : 0.12,
-    TraitPhysicsRow:
-      hasBleisure || traits.has('accessibility_care_family') || traits.has('pets_cargo_gear')
+    AttributionSteeringBar: isOnTrip ? 0.42 : 0.96,
+    ScrubbablePhotoStrip: isOnTrip || isCrisis ? 0.12 : 0.62,
+    DateFlexSparkline: isOnTrip || isCrisis ? 0.05 : tightResourceRunway ? 0.91 : 0.74,
+    MiniNeighborhoodMap: isOnTrip ? 0.48 : hasBleisure ? 0.88 : isCrisis ? 0.86 : 0.68,
+    DualValuationLedger: isOnTrip
+      ? 0.25
+      : abound || input.effectiveCostMode || tightResourceRunway
+        ? 0.94
+        : 0.72,
+    MvcSplitStayPill: isOnTrip
+      ? 0.1
+      : abound || traits.has('vacation_ownership')
+        ? 0.98
+        : 0.12,
+    TraitPhysicsRow: isOnTrip
+      ? 0.32
+      : hasBleisure || traits.has('accessibility_care_family') || traits.has('pets_cargo_gear')
         ? 0.97
         : 0.56,
-    MultiOriginSpreadBadge:
-      hasGroupDivergence || traits.has('group_mediation') ? 0.85 : 0.24,
-    VillaBedroomEquityBadge:
-      (abound || traits.has('vacation_ownership')) && hasGroupDivergence
+    MultiOriginSpreadBadge: isOnTrip
+      ? 0.35
+      : hasGroupDivergence || traits.has('group_mediation')
+        ? 0.85
+        : 0.24,
+    VillaBedroomEquityBadge: isOnTrip
+      ? 0.12
+      : (abound || traits.has('vacation_ownership')) && hasGroupDivergence
         ? 0.9
         : abound
           ? 0.64
           : 0.18,
-    InlineMicroPoll: hasGroupDivergence ? 0.86 : 0.3,
+    InlineMicroPoll: isOnTrip ? 0.38 : hasGroupDivergence ? 0.86 : 0.3,
+    // Phase 4A On-Trip Execution Micro-Widgets
+    LiveCountdownEtaRow: isOnTrip ? 0.99 : 0.04,
+    ScannableQrPassWidget: isOnTrip ? 0.98 : 0.04,
+    LocalLanguageTaxiCard: isOnTrip ? 0.94 : 0.04,
+    MultilingualAllergyCard:
+      isOnTrip && traits.has('accessibility_care_family') ? 0.96 : isOnTrip ? 0.52 : 0.02,
+    MvcVillaUtilityNote:
+      isOnTrip && (abound || traits.has('vacation_ownership')) ? 0.91 : isOnTrip ? 0.48 : 0.02,
   };
 
   return sanitizePolicyForBoundary({

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
 import { attentionGovernor } from '../intelligence/attentionGovernor';
+import { formatMinutesAsClock } from '../services/onTripEngine';
 import { LOD_STAGE_META } from '../utils/lod';
 import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
@@ -87,6 +88,10 @@ export function SpatialHud() {
   const userWeightNudges = useOasisStore((s) => s.userWeightNudges);
   const snoozedAlertRevision = useOasisStore((s) => s.snoozedAlertRevision);
   const voiceListening = useOasisStore((s) => s.voiceListening);
+  const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
+  const vectorMapMode = useOasisStore((s) => s.vectorMapMode);
+  const setOnTripNowMinute = useOasisStore((s) => s.setOnTripNowMinute);
+  const setVectorMapMode = useOasisStore((s) => s.setVectorMapMode);
   const resetLearnedTendencies = useOasisStore((s) => s.resetLearnedTendencies);
   const snoozeWatcherAlert = useOasisStore((s) => s.snoozeWatcherAlert);
   const pushNotification = useOasisStore((s) => s.pushNotification);
@@ -594,6 +599,60 @@ export function SpatialHud() {
                 >
                   <X className="h-3 w-3" />
                 </button>
+              </div>
+            )}
+
+            {/* Phase 4A On-Trip Time Scrubber & 1-Tap Timeline Mosaic <-> Live Route Map Morph */}
+            {viewMode === 'on_trip' && (
+              <div
+                data-testid="ontrip-hud-controls"
+                className="pointer-events-auto oasis-glass flex flex-wrap items-center gap-2 rounded-full border border-amber-400/40 px-3 py-1 text-[10.5px]"
+              >
+                <button
+                  type="button"
+                  data-testid="toggle-vector-map-btn"
+                  onClick={() => setVectorMapMode(!vectorMapMode)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold transition cursor-pointer ${
+                    vectorMapMode
+                      ? 'bg-sky-400 text-black'
+                      : 'bg-amber-400 text-black hover:bg-amber-300'
+                  }`}
+                >
+                  <MapIcon className="h-3 w-3" />
+                  {vectorMapMode ? 'Morph → Mosaic' : 'Live Route Map'}
+                </button>
+                <div className="flex items-center gap-1.5 border-l border-white/15 pl-2">
+                  <span className="font-mono-tabular font-bold text-amber-300 whitespace-nowrap">
+                    NOW {formatMinutesAsClock(onTripNowMinute)}
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="On-Trip Time Scrubber"
+                    min={480}
+                    max={1320}
+                    step={5}
+                    value={onTripNowMinute}
+                    onChange={(e) => setOnTripNowMinute(Number(e.target.value))}
+                    className="w-24 accent-amber-400 cursor-pointer"
+                  />
+                  {(
+                    [
+                      ['Board', 545],
+                      ['Villa', 745],
+                      ['Gap', 860],
+                      ['Dinner', 1150],
+                    ] as const
+                  ).map(([lbl, min]) => (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => setOnTripNowMinute(min)}
+                      className="rounded-full bg-white/10 hover:bg-white/20 px-1.5 py-0.5 text-[9.5px] text-zinc-200 cursor-pointer"
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

@@ -190,6 +190,32 @@ export interface CascadeEvalOptions {
   fairnessBoostByItemId?: Record<string, number>;
 }
 
+const DIM_KEYS: readonly string[] = [
+  'attr-effectiveCost',
+  'attr-rating',
+  'attr-durationHours',
+  'attr-avgTempF',
+  'attr-distanceToCenterMi',
+  'attr-perkValue',
+  'attr-pointEfficiency',
+  'attr-wifiMbps',
+  'attr-refundability',
+  'attr-groupConsensus',
+];
+
+const DIM_LABEL_LIST: readonly string[] = [
+  'Net Cost Value',
+  'Top Guest Rating',
+  'Fast Direct Transit',
+  'Ideal Climate',
+  'Central Proximity',
+  'Loyalty Perk Offset',
+  'FIFO Point Efficiency',
+  'Fast Work Wi-Fi',
+  'Flexible Refundability',
+  'Group Consensus Fit',
+];
+
 const DIM_LABELS: Record<SalienceDimensionKey, string> = {
   effectiveCost: 'Net Cost Value',
   rating: 'Top Guest Rating',
@@ -202,6 +228,10 @@ const DIM_LABELS: Record<SalienceDimensionKey, string> = {
   refundability: 'Flexible Refundability',
   groupConsensus: 'Group Consensus Fit',
 };
+
+const INFEASIBLE_ATTRIBUTIONS: AttributionChip[] = [
+  { key: 'attr-effectiveCost', label: 'Filtered by Tier 1 Gate', dimension: 'effectiveCost', weightShare: 1 },
+];
 
 /**
  * Speed 2 — 4-Stage Relational Cascade over contiguous Float32Array + Uint32Array columns:
@@ -394,7 +424,19 @@ export function evaluateRelationalCascade(
     const clamped = rawScore < 0.45 ? 0.45 : rawScore > 5.2 ? 5.2 : rawScore;
     const finalScore = Math.round(clamped * 10000) * 0.0001;
 
-    // Stage 3: Deterministic Top-3 Positive Signed Attribution Extraction
+    if (!feasible) {
+      evaluations[i] = {
+        index: i,
+        id,
+        isFeasible: false,
+        score: finalScore,
+        attributions: INFEASIBLE_ATTRIBUTIONS,
+        portfolioRole: 'core_fit',
+      };
+      continue;
+    }
+
+    // Stage 3: Deterministic Top-3 Positive Signed Attribution Extraction (feasible items)
     let i1 = -1;
     let i2 = -1;
     let i3 = -1;
@@ -428,8 +470,8 @@ export function evaluateRelationalCascade(
     if (i1 >= 0 && contrib[i1] > 0.01) {
       const d = dims[i1];
       attributions.push({
-        key: `attr-${d}`,
-        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABELS[d],
+        key: DIM_KEYS[i1],
+        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABEL_LIST[i1],
         dimension: d,
         weightShare: Math.round(contrib[i1] * invNormSum * 1000) * 0.001,
       });
@@ -437,8 +479,8 @@ export function evaluateRelationalCascade(
     if (i2 >= 0 && contrib[i2] > 0.01) {
       const d = dims[i2];
       attributions.push({
-        key: `attr-${d}`,
-        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABELS[d],
+        key: DIM_KEYS[i2],
+        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABEL_LIST[i2],
         dimension: d,
         weightShare: Math.round(contrib[i2] * invNormSum * 1000) * 0.001,
       });
@@ -446,8 +488,8 @@ export function evaluateRelationalCascade(
     if (i3 >= 0 && contrib[i3] > 0.01) {
       const d = dims[i3];
       attributions.push({
-        key: `attr-${d}`,
-        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABELS[d],
+        key: DIM_KEYS[i3],
+        label: item ? buildAttributionLabel(d, catalog, i, item) : DIM_LABEL_LIST[i3],
         dimension: d,
         weightShare: Math.round(contrib[i3] * invNormSum * 1000) * 0.001,
       });

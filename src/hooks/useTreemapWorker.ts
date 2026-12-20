@@ -4,6 +4,7 @@ import { attentionGovernor } from '../intelligence/attentionGovernor';
 import { compileSaliencePolicy } from '../intelligence/salienceCompiler';
 import { AntiJumpReflowQueue } from '../multiplayer/consensusLayout';
 import { compileAnonymousRoomRule, isItemMaskedForUser } from '../services/groupMediator';
+import { buildOnTripTimeline } from '../services/onTripEngine';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { TreemapLayoutResult, TreemapWorkerRequest } from '../types/oasis';
@@ -33,6 +34,8 @@ export function useTreemapWorker() {
   const emaTendencies = useOasisStore((s) => s.emaTendencies);
   const userWeightNudges = useOasisStore((s) => s.userWeightNudges);
   const salienceChangeSource = useOasisStore((s) => s.salienceChangeSource);
+  const viewMode = useOasisStore((s) => s.viewMode);
+  const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
   const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
@@ -126,6 +129,7 @@ export function useTreemapWorker() {
     const compiledSalience = compileSaliencePolicy({
       tripDna,
       constitution: tripConstitution,
+      viewMode,
       parsedIntent,
       loyaltyWallet,
       tripDock,
@@ -138,11 +142,22 @@ export function useTreemapWorker() {
     });
     useOasisStore.setState({ saliencePolicy: compiledSalience });
 
+    const onTripUrgencyByItemId =
+      viewMode === 'on_trip'
+        ? buildOnTripTimeline({
+            nowMinute: onTripNowMinute,
+            tripDock,
+            catalog: items,
+            constitution: tripConstitution,
+            saliencePolicy: compiledSalience,
+          }).urgencyByItemId
+        : undefined;
+
     const payload: TreemapWorkerRequest = {
       requestId,
       items,
       xAxis,
-      yAxis,
+      yAxis: viewMode === 'on_trip' ? 'distanceToCenterMi' : yAxis,
       effectiveCostMode,
       searchMode,
       parsedIntent,
@@ -156,6 +171,8 @@ export function useTreemapWorker() {
       anonymousMaxPriceCap: policy.effectiveMaxTotalBudgetUsd,
       hiddenSurpriseItemIds,
       saliencePolicy: compiledSalience,
+      viewMode,
+      onTripUrgencyByItemId,
     };
 
     // Attention Governor Reflow Damper: debounce background vote/implicit EMA re-layouts (1600ms)
@@ -205,6 +222,8 @@ export function useTreemapWorker() {
     tripDna,
     tripDock,
     userWeightNudges,
+    viewMode,
+    onTripNowMinute,
     voteRevision,
     votesByItem,
     xAxis,

@@ -415,6 +415,8 @@ export interface TreemapWorkerRequest {
   anonymousMaxPriceCap?: number | null;
   hiddenSurpriseItemIds?: string[];
   saliencePolicy?: SaliencePolicyVector;
+  viewMode?: ViewMode;
+  onTripUrgencyByItemId?: Record<string, number>;
   tileWidth?: number;
   tileHeight?: number;
   gutter?: number;

@@ -491,9 +491,17 @@ export function buildSpatialTreemapLayout(
       participantCount,
     );
     const cEval = cascade.evaluations[catalogIndex];
-    const blendedScore = cEval
+    let blendedScore = cEval
       ? Number(Math.max(0.45, Math.min(5.2, legacy.score * 0.55 + cEval.score * 0.45)).toFixed(4))
       : legacy.score;
+
+    // In On-Trip Execution Mode, real-time urgency & actionability drives card area
+    const urgencyOverride = req.onTripUrgencyByItemId?.[item.id];
+    if (req.viewMode === 'on_trip' && typeof urgencyOverride === 'number') {
+      blendedScore = Number(
+        Math.max(0.45, Math.min(5.2, blendedScore * 0.35 + urgencyOverride * 0.85)).toFixed(4),
+      );
+    }
 
     const attributions = cEval?.attributions ?? [];
     const reasons =

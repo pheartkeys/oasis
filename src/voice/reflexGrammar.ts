@@ -17,6 +17,8 @@ export type ReflexActionType =
   | 'SPOTLIGHT_MODE'
   | 'REFLOW_MODE'
   | 'SWITCH_ON_TRIP'
+  | 'SWITCH_TO_MAP'
+  | 'SWITCH_TO_MOSAIC'
   | 'SWITCH_PLANNING'
   | 'SWITCH_ADVISOR'
   | 'STOP_AGENT'
@@ -46,7 +48,9 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(close\s+trip\s+dock|hide\s+trip\s+dock)\b/i, action: 'CLOSE_TRIP_DOCK' },
   { pattern: /\b(spotlight\s+mode|switch\s+to\s+spotlight)\b/i, action: 'SPOTLIGHT_MODE' },
   { pattern: /\b(reflow\s+mode|switch\s+to\s+reflow)\b/i, action: 'REFLOW_MODE' },
-  { pattern: /\b(on[\s-]trip\s+mode|switch\s+to\s+map|on\s+trip)\b/i, action: 'SWITCH_ON_TRIP' },
+  { pattern: /\b(switch\s+to\s+map|live\s+route\s+map|open\s+map)\b/i, action: 'SWITCH_TO_MAP' },
+  { pattern: /\b(switch\s+to\s+mosaic|timeline\s+mosaic|back\s+to\s+mosaic)\b/i, action: 'SWITCH_TO_MOSAIC' },
+  { pattern: /\b(on[\s-]trip\s+mode|on\s+trip)\b/i, action: 'SWITCH_ON_TRIP' },
   { pattern: /\b(compare\s+top\s+(?:two|2))\b/i, action: 'COMPARE_TOP_TWO' },
   { pattern: /\b(compare\s+selected|compare\s+tray|launch\s+compare)\b/i, action: 'COMPARE_SELECTED' },
   { pattern: /\b(exit\s+compare|close\s+compare|leave\s+compare)\b/i, action: 'EXIT_COMPARE' },
@@ -284,6 +288,17 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
       break;
     case 'SWITCH_ON_TRIP':
       commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('on_trip'));
+      break;
+    case 'SWITCH_TO_MAP':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setViewMode('on_trip');
+        store.setVectorMapMode(true);
+      });
+      break;
+    case 'SWITCH_TO_MOSAIC':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setVectorMapMode(false);
+      });
       break;
     case 'SWITCH_PLANNING':
       commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('planning'));

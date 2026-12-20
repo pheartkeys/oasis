@@ -113,6 +113,42 @@ const WIDGET_SPECS: readonly WidgetCandidateSpec[] = [
     minWidthPx: 260,
     computeItemSignal: (_item, hasActivePoll) => (hasActivePoll ? 1.1 : 0.35),
   },
+  // Phase 4A On-Trip Execution Micro-Widgets
+  {
+    id: 'LiveCountdownEtaRow',
+    minLod: 'LOD 2A',
+    pixelHeightCost: 26,
+    minWidthPx: 210,
+    computeItemSignal: () => 1.05,
+  },
+  {
+    id: 'ScannableQrPassWidget',
+    minLod: 'LOD 2A',
+    pixelHeightCost: 62,
+    minWidthPx: 220,
+    computeItemSignal: (item) => (item.specs.qrPassCode ? 1.12 : 0),
+  },
+  {
+    id: 'LocalLanguageTaxiCard',
+    minLod: 'LOD 2B',
+    pixelHeightCost: 46,
+    minWidthPx: 250,
+    computeItemSignal: (item) => (item.specs.localTaxiAddress ? 1.04 : 0),
+  },
+  {
+    id: 'MultilingualAllergyCard',
+    minLod: 'LOD 2B',
+    pixelHeightCost: 34,
+    minWidthPx: 250,
+    computeItemSignal: () => 0.96,
+  },
+  {
+    id: 'MvcVillaUtilityNote',
+    minLod: 'LOD 2B',
+    pixelHeightCost: 32,
+    minWidthPx: 250,
+    computeItemSignal: (item) => (item.ring === 1 && item.aboundVilla ? 1.08 : 0),
+  },
 ];
 
 /**

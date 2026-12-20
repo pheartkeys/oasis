@@ -14,6 +14,7 @@ import {
   type LodStage,
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
+import { buildOnTripTimeline } from '../services/onTripEngine';
 import {
   OffscreenCollaboratorRadarPips,
   WorldCollaboratorCursors,
@@ -21,6 +22,8 @@ import {
 import { CardThreadPanel } from './CardThreadPanel';
 import { CompareWorkbenchOverlay } from './CompareWorkbenchOverlay';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
+import { OnTripTimelineOverlay } from './OnTripTimelineOverlay';
+import { OnTripVectorMap } from './OnTripVectorMap';
 
 const MIN_SCALE = 0.4;
 const FRICTION = 0.91;
@@ -73,7 +76,11 @@ export function SpatialCanvas() {
   const searchMode = useOasisStore((s) => s.searchMode);
   const parsedIntent = useOasisStore((s) => s.parsedIntent);
   const viewMode = useOasisStore((s) => s.viewMode);
+  const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
+  const vectorMapMode = useOasisStore((s) => s.vectorMapMode);
+  const tripConstitution = useOasisStore((s) => s.tripConstitution);
   const tripDock = useOasisStore((s) => s.tripDock);
+  const setVectorMapMode = useOasisStore((s) => s.setVectorMapMode);
   const watchlistIds = useOasisStore((s) => s.watchlistIds);
   const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
   const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
@@ -90,6 +97,7 @@ export function SpatialCanvas() {
   const peers = useMultiplayerStore((s) => s.peers);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const pollsByItem = useMultiplayerStore((s) => s.pollsByItem);
+  const splitBlocks = useMultiplayerStore((s) => s.splitBlocks);
   const localUser = useMultiplayerStore((s) => s.localUser);
   const castVote = useMultiplayerStore((s) => s.castVote);
   const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
@@ -1119,6 +1127,18 @@ export function SpatialCanvas() {
       .map((m) => m.item);
   }, [camera.scale, camera.x, camera.y, itemsById, viewport.height, viewport.width, visibleTiles]);
 
+  const onTripTimeline = useMemo(() => {
+    if (viewMode !== 'on_trip') return null;
+    return buildOnTripTimeline({
+      nowMinute: onTripNowMinute,
+      tripDock,
+      catalog: items,
+      constitution: tripConstitution,
+      saliencePolicy,
+      splitBlocks,
+    });
+  }, [items, onTripNowMinute, saliencePolicy, splitBlocks, tripConstitution, tripDock, viewMode]);
+
   const atGridCap = camera.scale >= maxGridScale * 0.92;
 
   const isSpotlightQueryActive =
@@ -1136,13 +1156,33 @@ export function SpatialCanvas() {
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(245,158,11,0.05),transparent_65%)]" />
 
-      {viewMode === 'on_trip' && (
-        <div className="pointer-events-none absolute inset-y-0 left-[32%] z-20 flex flex-col items-center">
-          <div className="mt-14 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-black shadow-[0_0_24px_rgba(245,158,11,0.75)]">
-            NOW · LIVE
-          </div>
-          <div className="h-full w-[2px] bg-gradient-to-b from-amber-400 via-amber-400/50 to-transparent" />
-        </div>
+      {viewMode === 'on_trip' && onTripTimeline && !vectorMapMode && (
+        <OnTripTimelineOverlay
+          timeline={onTripTimeline}
+          compareTrayIds={compareTrayIds}
+          onFocusAnchor={(anchor) => setFocusedItem(anchor.itemId, 3, 'click')}
+          onCompareGapCandidates={(cands) => openCompareOverlay(cands.map((c) => c.item.id))}
+          onToggleCompareItem={toggleCompareTrayItem}
+          onSlotGapCandidate={(cand) => {
+            handleQuickPin(cand.item);
+            pushNotification({
+              title: 'Slotted Into Free Gap',
+              body: `${cand.item.title} (${cand.walkMin}m walk) added to Trip Dock.`,
+              channel: 'system',
+            });
+          }}
+        />
+      )}
+
+      {viewMode === 'on_trip' && onTripTimeline && vectorMapMode && (
+        <OnTripVectorMap
+          timeline={onTripTimeline}
+          peers={peers}
+          onSelectAnchor={(anchor) => setFocusedItem(anchor.itemId, 3, 'click')}
+          onSlotGapCandidate={(cand) => handleQuickPin(cand.item)}
+          onCompareGapCandidates={(cands) => openCompareOverlay(cands.map((c) => c.item.id))}
+          onBackToMosaic={() => setVectorMapMode(false)}
+        />
       )}
 
       {/* Hybrid GPU-Composited World Layer (panning runs at scale(1) with native Retina crispness!) */}

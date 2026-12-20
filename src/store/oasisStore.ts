@@ -75,6 +75,8 @@ interface OasisStoreState {
   salienceRevision: number;
   salienceChangeSource: 'user' | 'implicit';
   snoozedAlertRevision: number;
+  onTripNowMinute: number;
+  vectorMapMode: boolean;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -130,6 +132,8 @@ interface OasisStoreState {
   recordImplicitSignal: (dimension: SalienceDimensionKey, direction: number) => void;
   resetLearnedTendencies: () => void;
   snoozeWatcherAlert: (alertId: string, cooldownMs?: number) => void;
+  setOnTripNowMinute: (minute: number) => void;
+  setVectorMapMode: (open: boolean) => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -288,6 +292,8 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   salienceRevision: 1,
   salienceChangeSource: 'user',
   snoozedAlertRevision: 0,
+  onTripNowMinute: 9 * 60 + 5, // 09:05 AM (imminent 25m before 09:30 flight boarding!)
+  vectorMapMode: false,
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -494,6 +500,11 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
     attentionGovernor.snoozeAlert(alertId, cooldownMs);
     set((s) => ({ snoozedAlertRevision: s.snoozedAlertRevision + 1 }));
   },
+
+  setOnTripNowMinute: (minute) =>
+    set({ onTripNowMinute: Math.max(360, Math.min(1380, Math.round(minute))) }),
+
+  setVectorMapMode: (vectorMapMode) => set({ vectorMapMode }),
 
   requestCameraGlide: (glide) =>
     set({
@@ -992,7 +1003,22 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
       zoomDetentCursor: null,
     })),
 
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) =>
+    set((s) => ({
+      viewMode,
+      vectorMapMode: viewMode === 'on_trip' ? s.vectorMapMode : false,
+      saliencePolicy: compileSaliencePolicy({
+        tripDna: s.tripDna,
+        constitution: s.tripConstitution,
+        viewMode,
+        parsedIntent: s.parsedIntent,
+        loyaltyWallet: s.loyaltyWallet,
+        tripDock: s.tripDock,
+        effectiveCostMode: s.effectiveCostMode,
+        emaTendencies: s.emaTendencies,
+        userWeightNudges: s.userWeightNudges,
+      }),
+    })),
 
   setLayoutResult: (layout) =>
     set((state) => {
