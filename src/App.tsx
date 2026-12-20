@@ -9,6 +9,7 @@ import { EliminationToast } from './components/EliminationToast';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
 import { ProviderHubModal } from './components/ProviderHubModal';
+import { ScoutBotPipMonitor } from './components/ScoutBotPipMonitor';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import { SpatialHud } from './components/SpatialHud';
 import { Tier3ApprovalModal } from './components/Tier3ApprovalModal';
@@ -68,6 +69,7 @@ export function App() {
       <AdvisorLedgerModal />
       <AnalyticsInspectorModal />
       <EliminationToast />
+      <ScoutBotPipMonitor />
       <Tier3ApprovalModal />
       <A11yMirror />
     </main>

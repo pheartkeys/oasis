@@ -26,6 +26,7 @@ import {
 import { VERTICAL_LABELS } from '../../data/catalog';
 import type { LiveOfferHydrationResult } from '../../../electron/travel/duffelAdapter';
 import type { SplitStayComparisonOption } from '../../services/splitStayArbitrage';
+import { useScoutBotStore } from '../../services/scoutBotService';
 import type {
   AboundTier,
   LayoutRect,
@@ -132,6 +133,7 @@ export const CardLod3Workbench = React.memo(function CardLod3Workbench({
 }: CardLod3WorkbenchProps) {
   const prevNeighbor = neighbors.find((n) => n.direction === 'prev');
   const nextNeighbor = neighbors.find((n) => n.direction === 'next');
+  const scoutFinding = useScoutBotStore((s) => s.findingsByItemId[item.id]);
 
   return (
     <div
@@ -241,6 +243,21 @@ export const CardLod3Workbench = React.memo(function CardLod3Workbench({
             </div>
 
             <p className="text-xs leading-relaxed text-zinc-200/90">{item.summary}</p>
+
+            {scoutFinding && (
+              <div
+                data-testid="lod3-scout-verified-banner"
+                className="rounded-xl bg-emerald-500/18 border border-emerald-400/45 px-3 py-2 text-[11px] text-emerald-100"
+              >
+                <div className="font-bold text-emerald-300">
+                  <ShieldCheck className="inline h-3.5 w-3.5 mr-1" />
+                  {scoutFinding.badgeLabel}
+                </div>
+                <div className="text-[10.5px] text-zinc-200 mt-0.5">
+                  {scoutFinding.detailSummary}
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {item.perkBadges.map((badge) => (

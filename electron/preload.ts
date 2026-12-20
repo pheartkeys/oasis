@@ -57,6 +57,9 @@ const desktopBridge: OasisDesktopBridge = {
     hydrateLiveOffer: (itemId: string) =>
       ipcRenderer.invoke('oasis:travel:hydrateLiveOffer', itemId),
   },
+  scout: {
+    fetchReadOnly: (url: string) => ipcRenderer.invoke('oasis:scout:fetchReadOnly', url),
+  },
 };
 
 contextBridge.exposeInMainWorld('oasisDesktop', desktopBridge);

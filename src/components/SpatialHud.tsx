@@ -3,6 +3,7 @@ import {
   Activity,
   Award,
   BarChart3,
+  Bot,
   Briefcase,
   Compass,
   Cpu,
@@ -26,6 +27,7 @@ import { formatMinutesAsClock } from '../services/onTripEngine';
 import { LOD_STAGE_META } from '../utils/lod';
 import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
+import { useScoutBotStore } from '../services/scoutBotService';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
@@ -140,6 +142,8 @@ export function SpatialHud() {
   const setAnalyticsModalOpen = useOasisStore((s) => s.setAnalyticsModalOpen);
   const lastSearchHaulCount = useOasisStore((s) => s.lastSearchHaulCount);
   const isPrefetchingHorizon = useOasisStore((s) => s.isPrefetchingHorizon);
+  const scoutPipOpen = useScoutBotStore((s) => s.pipOpen);
+  const setScoutPipOpen = useScoutBotStore((s) => s.setPipOpen);
   const tripDna = useOasisStore((s) => s.tripDna);
   const tripDock = useOasisStore((s) => s.tripDock);
   const canvasScope = useOasisStore((s) => s.canvasScope);
@@ -964,6 +968,22 @@ export function SpatialHud() {
           >
             <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
             <span className="hidden xl:inline">Analytics</span>
+          </button>
+
+          {/* Scout Workbot PIP Monitor Trigger */}
+          <button
+            type="button"
+            data-testid="open-scout-pip-btn"
+            onClick={() => setScoutPipOpen(!scoutPipOpen)}
+            title="Scout Workbot Sandboxed Browser Monitor"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              scoutPipOpen
+                ? 'border-emerald-400/70 text-emerald-200'
+                : 'text-zinc-200 hover:text-white'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5 text-emerald-300" />
+            <span className="hidden xl:inline">Scout</span>
           </button>
 
           {/* Loyalty & Partner Overlays Trigger */}

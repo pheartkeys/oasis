@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
+import { ScoutBotComputer } from './bot/scoutBotComputer';
 import { OasisSqliteStore } from './db/sqliteStore';
 import { OASIS_MCP_TOOLS, OasisMcpServer } from './mcp/oasisMcpServer';
 import { ProviderAccountStore, type ProviderId } from './ai/accountStore';
@@ -191,6 +192,12 @@ function registerIpcHandlers(
     if (!item) return null;
     return duffelAdapter.hydrateOffer(item);
   });
+
+  // Phase 5C Sandboxed Scout Workbot Read-Only Browser
+  const scoutComputer = new ScoutBotComputer(app.getPath('userData'));
+  ipcMain.handle('oasis:scout:fetchReadOnly', (_e, url: string) =>
+    scoutComputer.fetchPageReadOnly(url),
+  );
 
   ipcMain.on(
     'oasis:mcp:result',

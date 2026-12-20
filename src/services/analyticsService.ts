@@ -6,7 +6,8 @@ export type AnalyticsEventType =
   | 'card_eliminated'
   | 'lod_dwell'
   | 'frame_pacing_sample'
-  | 'audible_applied';
+  | 'audible_applied'
+  | 'scout_task_completed';
 
 export interface AnalyticsEventRecord {
   id: string;

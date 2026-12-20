@@ -23,6 +23,7 @@ import {
   formatAttributionChipForAudience,
 } from '../../services/advisorPartition';
 import { generateDeterministicQrMatrix } from '../../services/onTripEngine';
+import { useScoutBotStore } from '../../services/scoutBotService';
 import { ABOUND_MAINTENANCE_COST_PER_PT } from '../../services/splitStayArbitrage';
 import type {
   DateFlexPoint,
@@ -251,6 +252,7 @@ export const CardLod2Knapsack = React.memo(function CardLod2Knapsack({
   threadSlot,
 }: CardLod2KnapsackProps) {
   const scrubRecordedRef = useRef(false);
+  const scoutFinding = useScoutBotStore((s) => s.findingsByItemId[item.id]);
 
   const knapsack = useMemo(() => {
     if (!saliencePolicy) return null;
@@ -311,6 +313,15 @@ export const CardLod2Knapsack = React.memo(function CardLod2Knapsack({
             {isPinned && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-black">
                 <Pin className="h-2.5 w-2.5" /> Pinned
+              </span>
+            )}
+            {scoutFinding && (
+              <span
+                data-testid="scout-verified-badge"
+                title={scoutFinding.detailSummary}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-400/90 px-2 py-0.5 text-[9.5px] font-bold text-black shadow-sm"
+              >
+                <ShieldCheck className="h-2.5 w-2.5" /> {scoutFinding.badgeLabel}
               </span>
             )}
             {viewMode === 'on_trip' && (

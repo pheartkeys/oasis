@@ -520,6 +520,17 @@ export interface OasisDesktopBridge {
     classifyTripDna: (query: string, currentDna: TripDnaState) => Promise<TripDnaState>;
     hydrateLiveOffer?: (itemId: string) => Promise<unknown>;
   };
+  scout?: {
+    fetchReadOnly: (url: string) => Promise<{
+      ok: boolean;
+      url: string;
+      domain: string;
+      html: string;
+      title: string;
+      blockedReason?: string;
+      durationMs: number;
+    }>;
+  };
 }
 
 declare global {
