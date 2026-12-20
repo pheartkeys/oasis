@@ -25,7 +25,10 @@ export type ReflexActionType =
   | 'COMPARE_TOP_TWO'
   | 'COMPARE_SELECTED'
   | 'EXIT_COMPARE'
-  | 'GRID_CAP';
+  | 'GRID_CAP'
+  | 'NOW_LOCKED'
+  | 'APPLY_AUDIBLE_A'
+  | 'APPLY_AUDIBLE_B';
 
 export interface ReflexMatch {
   matched: boolean;
@@ -54,6 +57,9 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(compare\s+top\s+(?:two|2))\b/i, action: 'COMPARE_TOP_TWO' },
   { pattern: /\b(compare\s+selected|compare\s+tray|launch\s+compare)\b/i, action: 'COMPARE_SELECTED' },
   { pattern: /\b(exit\s+compare|close\s+compare|leave\s+compare)\b/i, action: 'EXIT_COMPARE' },
+  { pattern: /\b(now[\s-]locked|lock\s+now)\b/i, action: 'NOW_LOCKED' },
+  { pattern: /\b(apply\s+audible\s+a|audible\s+a)\b/i, action: 'APPLY_AUDIBLE_A' },
+  { pattern: /\b(apply\s+audible\s+b|audible\s+b)\b/i, action: 'APPLY_AUDIBLE_B' },
   { pattern: /\b(grid\s+cap|four\s+to\s+six\s+grid|4\s*[-–]\s*6\s+grid)\b/i, action: 'GRID_CAP' },
   { pattern: /\b(planning\s+mode)\b/i, action: 'SWITCH_PLANNING' },
   { pattern: /\b(advisor\s+mode|advisor\s+pro|backstage)\b/i, action: 'SWITCH_ADVISOR' },
@@ -195,6 +201,22 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
           source: 'voice',
           durationMs: 280,
         });
+      });
+      break;
+    case 'NOW_LOCKED':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setViewMode('on_trip');
+        store.setNowLockedMode(!store.nowLockedMode);
+      });
+      break;
+    case 'APPLY_AUDIBLE_A':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.applyAudiblePlan('audible_a', { callerSource: 'voice' });
+      });
+      break;
+    case 'APPLY_AUDIBLE_B':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.applyAudiblePlan('audible_b', { callerSource: 'voice' });
       });
       break;
     case 'GRID_CAP':

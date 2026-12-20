@@ -12,6 +12,14 @@ import {
   type SalienceDimensionKey,
   type SaliencePolicyVector,
 } from '../intelligence/salienceCompiler';
+import {
+  evaluateDisruptionAndSynthesizeAudibles,
+  type ActiveDisruptionPlan,
+  type DisruptionKind,
+} from '../services/audibleEngine';
+import { offlineVault } from '../services/offlineVault';
+import { buildOnTripTimeline } from '../services/onTripEngine';
+import { useConciergeStore } from './conciergeStore';
 import { computeMaxGridScale, stageToNumericLod, type LodStage } from '../utils/lod';
 import type {
   AxisKey,
@@ -77,6 +85,13 @@ interface OasisStoreState {
   snoozedAlertRevision: number;
   onTripNowMinute: number;
   vectorMapMode: boolean;
+  nowLockedMode: boolean;
+  offlineMode: boolean;
+  pendingOfflineQueueCount: number;
+  activeDisruption: ActiveDisruptionPlan | null;
+  audibleDrawerOpen: boolean;
+  appliedAudibleId: string | null;
+  onTripTimeShifts: Record<string, number>;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -134,6 +149,15 @@ interface OasisStoreState {
   snoozeWatcherAlert: (alertId: string, cooldownMs?: number) => void;
   setOnTripNowMinute: (minute: number) => void;
   setVectorMapMode: (open: boolean) => void;
+  setNowLockedMode: (locked: boolean) => void;
+  setOfflineMode: (offline: boolean) => void;
+  triggerDisruption: (kind: DisruptionKind) => ActiveDisruptionPlan;
+  applyAudiblePlan: (
+    audibleId: 'audible_a' | 'audible_b',
+    options?: { callerSource?: 'human_ui' | 'voice' | 'mcp_drive' },
+  ) => { ok: boolean; status: 'applied' | 'tier3_blocked' | 'not_found'; gateId?: string };
+  setAudibleDrawerOpen: (open: boolean) => void;
+  clearDisruption: () => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -294,6 +318,13 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   snoozedAlertRevision: 0,
   onTripNowMinute: 9 * 60 + 5, // 09:05 AM (imminent 25m before 09:30 flight boarding!)
   vectorMapMode: false,
+  nowLockedMode: false,
+  offlineMode: false,
+  pendingOfflineQueueCount: 0,
+  activeDisruption: null,
+  audibleDrawerOpen: false,
+  appliedAudibleId: null,
+  onTripTimeShifts: {},
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -505,6 +536,197 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
     set({ onTripNowMinute: Math.max(360, Math.min(1380, Math.round(minute))) }),
 
   setVectorMapMode: (vectorMapMode) => set({ vectorMapMode }),
+
+  setNowLockedMode: (nowLockedMode) => set({ nowLockedMode }),
+
+  setOfflineMode: (offline) => {
+    const st = get();
+    if (offline) {
+      const tl = buildOnTripTimeline({
+        nowMinute: st.onTripNowMinute,
+        tripDock: st.tripDock,
+        catalog: st.items,
+        constitution: st.tripConstitution,
+        saliencePolicy: st.saliencePolicy,
+      });
+      offlineVault.cacheActiveTrip(st.roomId, tl.anchors);
+      set({
+        offlineMode: true,
+        pendingOfflineQueueCount: offlineVault.getPendingMutations().length,
+      });
+      st.pushNotification({
+        title: 'Offline Ready · Passes & Maps Cached',
+        body: `Cached ${tl.anchors.length} LOD 0–2B QR passes, taxi cards & route geometry locally.`,
+        channel: 'system',
+      });
+    } else {
+      const reconciled = offlineVault.reconcileOfflineQueue(() => {});
+      set({ offlineMode: false, pendingOfflineQueueCount: 0 });
+      if (reconciled.reconciledCount > 0) {
+        st.pushNotification({
+          title: 'Reconnected · Offline CRDT Reconciled',
+          body: `Merged ${reconciled.reconciledCount} queued offline edits into the room conflict-free.`,
+          channel: 'system',
+        });
+      }
+    }
+  },
+
+  triggerDisruption: (kind) => {
+    const st = get();
+    const tl = buildOnTripTimeline({
+      nowMinute: st.onTripNowMinute,
+      tripDock: st.tripDock,
+      catalog: st.items,
+      constitution: st.tripConstitution,
+      saliencePolicy: st.saliencePolicy,
+    });
+    const plan = evaluateDisruptionAndSynthesizeAudibles({
+      kind,
+      anchors: tl.anchors,
+      catalog: st.items,
+      constitution: st.tripConstitution,
+    });
+
+    // Shift Trip DNA into crisis_triage so salienceCompiler tapers opportunityProbeRatio -> 0
+    const nextDna: TripDnaState = {
+      ...st.tripDna,
+      velocityMode: 'crisis_triage',
+      activeTraits: st.tripDna.activeTraits.includes('hard_anchor_crisis')
+        ? st.tripDna.activeTraits
+        : [...st.tripDna.activeTraits, 'hard_anchor_crisis'],
+    };
+    const nextPolicy = compileSaliencePolicy({
+      tripDna: nextDna,
+      constitution: st.tripConstitution,
+      viewMode: 'on_trip',
+      parsedIntent: st.parsedIntent,
+      loyaltyWallet: st.loyaltyWallet,
+      tripDock: st.tripDock,
+      effectiveCostMode: st.effectiveCostMode,
+      daysToDeparture: 0.25,
+      emaTendencies: st.emaTendencies,
+      userWeightNudges: st.userWeightNudges,
+    });
+
+    // Auto-stage EU261 / DOT Delay Compensation Claim draft in Concierge Comms when eligible
+    if (plan.compensationClaim.eligible) {
+      useConciergeStore.getState().stageOutbound({
+        itemId: tl.anchors[0]?.itemId ?? 'hero-alaskan-glacier-cruise',
+        channel: 'email',
+        actionKind: 'eu261_claim_draft',
+        recipient: 'Airline Delay Compensation Desk (EU261 / US DOT)',
+        subject: plan.compensationClaim.subject,
+        body: plan.compensationClaim.body,
+        callerSource: 'human_ui',
+      });
+    }
+
+    set({
+      viewMode: 'on_trip',
+      tripDna: nextDna,
+      saliencePolicy: nextPolicy,
+      activeDisruption: plan,
+      audibleDrawerOpen: true,
+      appliedAudibleId: null,
+    });
+    return plan;
+  },
+
+  applyAudiblePlan: (audibleId, options) => {
+    const st = get();
+    const plan = st.activeDisruption;
+    if (!plan) return { ok: false, status: 'not_found' };
+    const audible = plan.audibles.find((a) => a.id === audibleId);
+    if (!audible) return { ok: false, status: 'not_found' };
+
+    const caller = options?.callerSource ?? 'human_ui';
+
+    // Strict Tier 3 Hard Human Gate whenever any fare delta or paid commitment applies
+    if (audible.requiresTier3Gate && audible.fareDeltaUsd > 0) {
+      const gateRes = useConciergeStore.getState().stageOutbound({
+        itemId: audible.replacementItemId,
+        channel: 'email',
+        actionKind: 'payment_capture',
+        recipient: `Audible Recovery Charge (+$${audible.fareDeltaUsd})`,
+        subject: `Approve ${audible.label}: ${audible.headline}`,
+        body: `${audible.summary} Fare delta: +$${audible.fareDeltaUsd}. Requires explicit human Tier 3 approval.`,
+        callerSource: caller,
+      });
+      return { ok: false, status: 'tier3_blocked', gateId: gateRes.gateId };
+    }
+
+    // Zero-penalty atomic chain execution: shift timeline + stage Tier 1/2 vendor comms + notify room
+    for (const act of audible.stagedVendorActions) {
+      useConciergeStore.getState().stageOutbound({
+        itemId: audible.replacementItemId,
+        channel: act.channel,
+        actionKind: act.tier === 1 ? 'hold_queue_wait' : act.channel === 'sms' ? 'vendor_sms' : 'vendor_email',
+        recipient: act.recipient,
+        subject: act.subject,
+        body: act.body,
+        callerSource: caller,
+      });
+    }
+
+    const repItem = st.items.find((i) => i.id === audible.replacementItemId);
+    if (repItem) {
+      const tier = repItem.liveInventory.tiers[0];
+      st.pinToTrip({
+        itemId: repItem.id,
+        title: repItem.title,
+        vertical: repItem.vertical,
+        location: repItem.location,
+        region: repItem.region,
+        imageUrl: repItem.imageUrl,
+        tierName: `${tier.name} (Audible Recovery)`,
+        adults: 2,
+        children: 0,
+        checkIn: '2027-03-14',
+        checkOut: '2027-03-19',
+        refundable: true,
+        price: repItem.price,
+        effectiveCost: repItem.effectiveCost,
+      });
+    }
+
+    set({
+      appliedAudibleId: audible.id,
+      onTripTimeShifts: { ...st.onTripTimeShifts, ...audible.timeShiftsByAnchorId },
+      audibleDrawerOpen: false,
+    });
+    st.pushNotification({
+      title: `${audible.label} Executed Atomically`,
+      body: `${audible.headline} — timeline & vendor actions synced to group room.`,
+      channel: 'system',
+    });
+    return { ok: true, status: 'applied' };
+  },
+
+  setAudibleDrawerOpen: (audibleDrawerOpen) => set({ audibleDrawerOpen }),
+
+  clearDisruption: () => {
+    const st = get();
+    const nextDna: TripDnaState = { ...st.tripDna, velocityMode: 'express' };
+    set({
+      activeDisruption: null,
+      audibleDrawerOpen: false,
+      appliedAudibleId: null,
+      onTripTimeShifts: {},
+      tripDna: nextDna,
+      saliencePolicy: compileSaliencePolicy({
+        tripDna: nextDna,
+        constitution: st.tripConstitution,
+        viewMode: st.viewMode,
+        parsedIntent: st.parsedIntent,
+        loyaltyWallet: st.loyaltyWallet,
+        tripDock: st.tripDock,
+        effectiveCostMode: st.effectiveCostMode,
+        emaTendencies: st.emaTendencies,
+        userWeightNudges: st.userWeightNudges,
+      }),
+    });
+  },
 
   requestCameraGlide: (glide) =>
     set({

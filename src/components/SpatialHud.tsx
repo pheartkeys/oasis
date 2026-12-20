@@ -90,8 +90,15 @@ export function SpatialHud() {
   const voiceListening = useOasisStore((s) => s.voiceListening);
   const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
   const vectorMapMode = useOasisStore((s) => s.vectorMapMode);
+  const nowLockedMode = useOasisStore((s) => s.nowLockedMode);
+  const offlineMode = useOasisStore((s) => s.offlineMode);
+  const activeDisruption = useOasisStore((s) => s.activeDisruption);
   const setOnTripNowMinute = useOasisStore((s) => s.setOnTripNowMinute);
   const setVectorMapMode = useOasisStore((s) => s.setVectorMapMode);
+  const setNowLockedMode = useOasisStore((s) => s.setNowLockedMode);
+  const setOfflineMode = useOasisStore((s) => s.setOfflineMode);
+  const triggerDisruption = useOasisStore((s) => s.triggerDisruption);
+  const setAudibleDrawerOpen = useOasisStore((s) => s.setAudibleDrawerOpen);
   const resetLearnedTendencies = useOasisStore((s) => s.resetLearnedTendencies);
   const snoozeWatcherAlert = useOasisStore((s) => s.snoozeWatcherAlert);
   const pushNotification = useOasisStore((s) => s.pushNotification);
@@ -154,10 +161,13 @@ export function SpatialHud() {
       tripDock,
       catalogById: TRAVEL_CATALOG_BY_ID,
     });
-    return attentionGovernor.gateAmbientAlerts(raw, {
+    const combined = activeDisruption
+      ? [activeDisruption.criticalWatcherAlert, ...raw]
+      : raw;
+    return attentionGovernor.gateAmbientAlerts(combined, {
       isVoiceActive: voiceListening,
     });
-  }, [snoozedAlertRevision, tripDna, tripDock, voiceListening]);
+  }, [activeDisruption, snoozedAlertRevision, tripDna, tripDock, voiceListening]);
 
   const runwayLabel =
     saliencePolicy.runwayMode === 'long_horizon_scarcity'
@@ -652,6 +662,62 @@ export function SpatialHud() {
                       {lbl}
                     </button>
                   ))}
+                </div>
+                <div className="flex items-center gap-1 border-l border-white/15 pl-2">
+                  <button
+                    type="button"
+                    data-testid="toggle-now-locked-btn"
+                    onClick={() => setNowLockedMode(!nowLockedMode)}
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold transition cursor-pointer ${
+                      nowLockedMode
+                        ? 'bg-amber-400 text-black'
+                        : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {nowLockedMode ? 'Now-Locked: ON' : 'Now-Locked'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-offline-mode-btn"
+                    onClick={() => setOfflineMode(!offlineMode)}
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold transition cursor-pointer ${
+                      offlineMode
+                        ? 'bg-emerald-400 text-black'
+                        : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {offlineMode ? 'Offline Ready · Cached' : 'Airplane / Offline'}
+                  </button>
+                  <select
+                    aria-label="Simulate Disruption"
+                    data-testid="simulate-disruption-select"
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value as
+                        | ''
+                        | 'flight_delay_2h45'
+                        | 'storm_charter'
+                        | 'venue_closure'
+                        | 'group_behind_40m';
+                      if (val) triggerDisruption(val);
+                    }}
+                    className="rounded-full bg-rose-500/25 border border-rose-400/50 px-2 py-0.5 text-[9.5px] font-semibold text-rose-100 cursor-pointer focus:outline-none"
+                  >
+                    <option value="">⚡ Simulate Disruption...</option>
+                    <option value="flight_delay_2h45">Flight Delayed +2h 45m</option>
+                    <option value="storm_charter">Storm on Boat Charter</option>
+                    <option value="venue_closure">Dinner Venue Closure</option>
+                    <option value="group_behind_40m">Group 40m Behind GPS</option>
+                  </select>
+                  {activeDisruption && (
+                    <button
+                      type="button"
+                      onClick={() => setAudibleDrawerOpen(true)}
+                      className="rounded-full bg-rose-500 px-2 py-0.5 text-[9.5px] font-bold text-white animate-pulse cursor-pointer"
+                    >
+                      Audibles (2)
+                    </button>
+                  )}
                 </div>
               </div>
             )}

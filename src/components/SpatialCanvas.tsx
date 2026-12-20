@@ -19,9 +19,11 @@ import {
   OffscreenCollaboratorRadarPips,
   WorldCollaboratorCursors,
 } from './CollaboratorLayer';
+import { AudibleAlertDrawer } from './AudibleAlertDrawer';
 import { CardThreadPanel } from './CardThreadPanel';
 import { CompareWorkbenchOverlay } from './CompareWorkbenchOverlay';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
+import { NowLockedBar } from './NowLockedBar';
 import { OnTripTimelineOverlay } from './OnTripTimelineOverlay';
 import { OnTripVectorMap } from './OnTripVectorMap';
 
@@ -78,9 +80,22 @@ export function SpatialCanvas() {
   const viewMode = useOasisStore((s) => s.viewMode);
   const onTripNowMinute = useOasisStore((s) => s.onTripNowMinute);
   const vectorMapMode = useOasisStore((s) => s.vectorMapMode);
+  const nowLockedMode = useOasisStore((s) => s.nowLockedMode);
+  const offlineMode = useOasisStore((s) => s.offlineMode);
+  const pendingOfflineQueueCount = useOasisStore((s) => s.pendingOfflineQueueCount);
+  const activeDisruption = useOasisStore((s) => s.activeDisruption);
+  const audibleDrawerOpen = useOasisStore((s) => s.audibleDrawerOpen);
+  const appliedAudibleId = useOasisStore((s) => s.appliedAudibleId);
+  const onTripTimeShifts = useOasisStore((s) => s.onTripTimeShifts);
   const tripConstitution = useOasisStore((s) => s.tripConstitution);
   const tripDock = useOasisStore((s) => s.tripDock);
   const setVectorMapMode = useOasisStore((s) => s.setVectorMapMode);
+  const setNowLockedMode = useOasisStore((s) => s.setNowLockedMode);
+  const setAudibleDrawerOpen = useOasisStore((s) => s.setAudibleDrawerOpen);
+  const applyAudiblePlan = useOasisStore((s) => s.applyAudiblePlan);
+  const clearDisruption = useOasisStore((s) => s.clearDisruption);
+  const setGuideCallouts = useOasisStore((s) => s.setGuideCallouts);
+  const [nowLockedIdx, setNowLockedIdx] = React.useState(0);
   const watchlistIds = useOasisStore((s) => s.watchlistIds);
   const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
   const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
@@ -1127,6 +1142,13 @@ export function SpatialCanvas() {
       .map((m) => m.item);
   }, [camera.scale, camera.x, camera.y, itemsById, viewport.height, viewport.width, visibleTiles]);
 
+  // Auto-engage one-handed Now-Locked camera on mobile (< 768px) in on_trip mode
+  useEffect(() => {
+    if (viewMode === 'on_trip' && viewport.width > 0 && viewport.width < 768) {
+      setNowLockedMode(true);
+    }
+  }, [setNowLockedMode, viewMode, viewport.width]);
+
   const onTripTimeline = useMemo(() => {
     if (viewMode !== 'on_trip') return null;
     return buildOnTripTimeline({
@@ -1136,8 +1158,20 @@ export function SpatialCanvas() {
       constitution: tripConstitution,
       saliencePolicy,
       splitBlocks,
+      disruptedAnchorIds: activeDisruption ? [activeDisruption.affectedAnchorId] : [],
+      timeShiftByAnchorId: onTripTimeShifts,
     });
-  }, [items, onTripNowMinute, saliencePolicy, splitBlocks, tripConstitution, tripDock, viewMode]);
+  }, [
+    activeDisruption,
+    items,
+    onTripNowMinute,
+    onTripTimeShifts,
+    saliencePolicy,
+    splitBlocks,
+    tripConstitution,
+    tripDock,
+    viewMode,
+  ]);
 
   const atGridCap = camera.scale >= maxGridScale * 0.92;
 
@@ -1178,12 +1212,68 @@ export function SpatialCanvas() {
         <OnTripVectorMap
           timeline={onTripTimeline}
           peers={peers}
+          offlineMode={offlineMode}
           onSelectAnchor={(anchor) => setFocusedItem(anchor.itemId, 3, 'click')}
           onSlotGapCandidate={(cand) => handleQuickPin(cand.item)}
           onCompareGapCandidates={(cands) => openCompareOverlay(cands.map((c) => c.item.id))}
           onBackToMosaic={() => setVectorMapMode(false)}
         />
       )}
+
+      {/* Phase 4B Mobile / One-Handed Now-Locked Controller */}
+      {viewMode === 'on_trip' && onTripTimeline && nowLockedMode && !vectorMapMode && (
+        <NowLockedBar
+          timeline={onTripTimeline}
+          activeIndex={nowLockedIdx}
+          offlineMode={offlineMode}
+          pendingOfflineCount={pendingOfflineQueueCount}
+          onStepIndex={(nextIdx) => {
+            setNowLockedIdx(nextIdx);
+            const anchor = onTripTimeline.anchors[nextIdx];
+            const rect = anchor ? layout.rectsById[anchor.itemId] : undefined;
+            if (rect) {
+              const targetScale = maxGridScaleRef.current;
+              requestCameraGlide({
+                x: viewport.width / 2 - (rect.x + rect.width / 2) * targetScale,
+                y: viewport.height / 2 - (rect.y + rect.height / 2) * targetScale,
+                scale: targetScale,
+                source: 'human',
+                durationMs: 320,
+              });
+            }
+          }}
+          onOpenQrPass={(anchor) => setFocusedItem(anchor.itemId, 3, 'click')}
+          onUnlockGrid={() => setNowLockedMode(false)}
+        />
+      )}
+
+      {/* Phase 4B Pre-Solved Disruption Audibles Drawer */}
+      <AudibleAlertDrawer
+        disruption={activeDisruption}
+        open={audibleDrawerOpen}
+        appliedAudibleId={appliedAudibleId}
+        onClose={() => setAudibleDrawerOpen(false)}
+        onApplyAudible={(aud) => {
+          applyAudiblePlan(aud.id, { callerSource: 'human_ui' });
+        }}
+        onCompareAudibles={(ids) => {
+          setAudibleDrawerOpen(false);
+          openCompareOverlay(ids);
+        }}
+        onBrowseSwaps={(ids) => {
+          setAudibleDrawerOpen(false);
+          setGuideCallouts(
+            ids.slice(0, 3).map((id, i) => ({
+              id: `audible-swap-${i}`,
+              itemId: id,
+              label: `Verified Swap #${i + 1}`,
+              note: 'Crisis-triage refundable replacement',
+              createdAt: Date.now(),
+            })),
+          );
+        }}
+        onClearDisruption={clearDisruption}
+      />
 
       {/* Hybrid GPU-Composited World Layer (panning runs at scale(1) with native Retina crispness!) */}
       <div
