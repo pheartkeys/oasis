@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
-import { LOD_LABELS } from '../core/lod';
+import { LOD_STAGE_META, LOD_STAGE_ORDER, type LodStage } from '../utils/lod';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useOasisStore } from '../store/oasisStore';
 import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
@@ -65,7 +65,7 @@ function sampleAxisAtWorldCoord(
 export function SpatialHud() {
   const camera = useOasisStore((s) => s.camera);
   const viewport = useOasisStore((s) => s.viewport);
-  const lod = useOasisStore((s) => s.lod);
+  const lodStage = useOasisStore((s) => s.lodStage);
   const layout = useOasisStore((s) => s.layout);
   const xAxis = useOasisStore((s) => s.xAxis);
   const yAxis = useOasisStore((s) => s.yAxis);
@@ -178,6 +178,21 @@ export function SpatialHud() {
       scale: nextScale,
       source: 'human',
       durationMs: 260,
+    });
+  };
+
+  const handleJumpToStage = (stage: LodStage) => {
+    const targetScale = LOD_STAGE_META[stage].targetScale;
+    const cx = viewport.width / 2;
+    const cy = viewport.height / 2;
+    const wx = (cx - camera.x) / camera.scale;
+    const wy = (cy - camera.y) / camera.scale;
+    requestCameraGlide({
+      x: cx - wx * targetScale,
+      y: cy - wy * targetScale,
+      scale: targetScale,
+      source: 'human',
+      durationMs: 380,
     });
   };
 
@@ -335,7 +350,7 @@ export function SpatialHud() {
       {/* TOP-RIGHT CLUSTER: LOD Badge, Reset View, Trip Constitution, Guide Mode, Minimap */}
       <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex flex-col items-end gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
-          {/* LOD Tier + Zoom Step Pill */}
+          {/* 6-Stage Semantic Zoom Pill + Quick-Jump Buttons */}
           <div className="oasis-glass flex items-center gap-1 rounded-full px-2 py-1">
             <button
               type="button"
@@ -345,15 +360,32 @@ export function SpatialHud() {
             >
               <Minus className="h-3 w-3" />
             </button>
-            <div className="flex items-center gap-1.5 px-1.5">
+            <div className="flex items-center gap-1 px-1">
               <Layers className="h-3.5 w-3.5 text-amber-300" />
-              <span className="text-[11px] font-semibold text-white">{LOD_LABELS[lod].short}</span>
-              <span className="hidden xl:inline text-[11px] text-zinc-400">
-                {LOD_LABELS[lod].name}
+              <span className="text-[11px] font-semibold text-white">{lodStage}</span>
+              <span className="hidden 2xl:inline text-[11px] text-zinc-400">
+                {LOD_STAGE_META[lodStage].name}
               </span>
               <span className="font-mono-tabular text-[10px] text-amber-300/90">
                 {camera.scale.toFixed(2)}×
               </span>
+            </div>
+            <div className="hidden xl:flex items-center gap-0.5 border-l border-white/10 pl-1.5">
+              {LOD_STAGE_ORDER.map((stage) => (
+                <button
+                  key={stage}
+                  type="button"
+                  title={`Jump to ${stage} (${LOD_STAGE_META[stage].name})`}
+                  onClick={() => handleJumpToStage(stage)}
+                  className={`rounded-full px-1.5 py-0.5 font-mono-tabular text-[9.5px] transition cursor-pointer ${
+                    lodStage === stage
+                      ? 'bg-amber-400 text-black font-bold'
+                      : 'text-zinc-400 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {stage.replace('LOD ', '')}
+                </button>
+              ))}
             </div>
             <button
               type="button"

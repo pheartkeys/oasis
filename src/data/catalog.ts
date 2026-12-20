@@ -778,7 +778,7 @@ export const HERO_SHOWCASE_ITEMS: TravelItem[] = [
     summary:
       'True ski-in/ski-out Abound mountain club at the base of Park City Mountain with heated outdoor slope-side pools, ski valet, and 2BR Lock-Off villas.',
     imageUrl:
-      'https://images.unsplash.com/photo-1510798831971-661eb04b3739?auto=format&fit=crop&w=1000&q=85',
+      'https://images.unsplash.com/photo-1542718610-a1d656d1884c?auto=format&fit=crop&w=1000&q=85',
     panoramaUrl:
       'https://images.unsplash.com/photo-1542718610-a1d656d1884c?auto=format&fit=crop&w=2200&q=85',
     fallbackGradient: 'linear-gradient(135deg, #121c29 0%, #274059 55%, #8ca7bd 100%)',
@@ -1116,7 +1116,152 @@ function generateCatalog(totalCount = 624): TravelItem[] {
   return items;
 }
 
-export const TRAVEL_CATALOG: TravelItem[] = generateCatalog(624);
+function buildSpatialEnrichment(item: TravelItem, idx: number): TravelItem {
+  const pool = PHOTO_POOLS[item.vertical];
+  const galleryUrls: string[] = [item.imageUrl];
+  for (let g = 0; g < 4; g++) {
+    const candidate = pool[(idx + g + 1) % pool.length];
+    if (!galleryUrls.includes(candidate)) {
+      galleryUrls.push(candidate);
+    }
+  }
+
+  // Deterministic 14-day date-flex rate curve (Fri/Sat bump, Tue/Wed dip)
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dateFlexCurve = Array.from({ length: 14 }, (_, d) => {
+    const dow = (d + (idx % 7)) % 7;
+    const weekendBump = dow === 5 || dow === 6 ? 1.16 : dow === 2 || dow === 3 ? 0.88 : 0.96;
+    const wave = 1 + Math.sin((d + idx) * 0.7) * 0.05;
+    const dayPrice = Math.max(80, Math.round((item.price * weekendBump * wave) / 5) * 5);
+    return {
+      offsetDays: d,
+      label: `${dayNames[dow]} +${d}d`,
+      price: dayPrice,
+    };
+  });
+
+  const walkMin = Math.max(3, Math.round(item.distanceToCenterMi * 14));
+  const transitMin = Math.max(4, Math.round(item.distanceToCenterMi * 6 + 3));
+  const driveMin = Math.max(3, Math.round(item.distanceToCenterMi * 2.8 + 2));
+
+  const miniMap = {
+    centerLabel: item.location.split(',')[0],
+    walkMin,
+    transitMin,
+    driveMin,
+    anchorX: 34 + ((idx * 17) % 32),
+    anchorY: 36 + ((idx * 13) % 28),
+    pois: [
+      { name: 'Transit Hub', x: 22 + ((idx * 7) % 18), y: 26 + ((idx * 11) % 20), kind: 'transit' as const },
+      { name: 'Signature Dining', x: 64 + ((idx * 9) % 22), y: 34 + ((idx * 5) % 24), kind: 'dining' as const },
+      { name: 'Waterfront / Core', x: 52 + ((idx * 13) % 28), y: 68 + ((idx * 7) % 18), kind: 'landmark' as const },
+    ],
+  };
+
+  const wifiMbps = item.vertical === 'private_jet' ? 140 : 120 + ((idx * 37) % 260);
+  const rollInShower = idx % 3 !== 2;
+  const traitPhysics = {
+    wifiMbps,
+    workspaceType:
+      item.vertical === 'private_jet'
+        ? 'Starlink Club Table + 110V'
+        : item.ring === 1
+          ? 'Dedicated Villa Dining Desk'
+          : 'Ergonomic Desk + USB-C Dock',
+    stepFreeClearanceIn: rollInShower ? 36 : 32,
+    rollInShower,
+    petPolicy:
+      item.vertical === 'private_jet'
+        ? 'Cabin Pet Eligible (No Crate)'
+        : idx % 4 === 0
+          ? 'Cabin Pet Eligible (≤25 lb)'
+          : 'Service Animals Only',
+    petMaxLbs: item.vertical === 'private_jet' ? 80 : idx % 4 === 0 ? 25 : 0,
+  };
+
+  const floorplan =
+    item.vertical === 'private_jet'
+      ? {
+          kind: 'aircraft_cabin' as const,
+          title: `${item.specs.vesselOrAircraft ?? 'Heavy Jet'} Cabin Seat Map`,
+          zones: [
+            { id: 'z-galley', label: 'Forward Galley & Crew', dimensions: '6.2 ft', highlight: 'Michelin Cold/Hot Prep', x: 4, y: 18, w: 18, h: 64 },
+            { id: 'z-club', label: 'Forward 4-Seat Club', dimensions: '11.4 ft', highlight: 'Full Recline + Conference', x: 24, y: 18, w: 30, h: 64 },
+            { id: 'z-divan', label: 'Aft Divan & Dining', dimensions: '12.1 ft', highlight: 'Berthable 3-Seat Divan', x: 56, y: 18, w: 26, h: 64 },
+            { id: 'z-lav', label: 'Private Lav & Baggage', dimensions: '5.5 ft', highlight: 'In-Flight Accessible', x: 84, y: 18, w: 12, h: 64 },
+          ],
+        }
+      : item.vertical === 'cruise'
+        ? {
+            kind: 'cruise_deck' as const,
+            title: `${item.specs.vesselOrAircraft ?? 'Expedition Vessel'} Deck 9 Midship Plan`,
+            zones: [
+              { id: 'z-balc', label: 'Heated Starboard Balcony', dimensions: '140 sq ft', highlight: 'Unobstructed Glacier Sightline', x: 6, y: 10, w: 88, h: 22 },
+              { id: 'z-salon', label: 'Living Salon & Desk', dimensions: '280 sq ft', highlight: '180 Mbps Starlink + Bar', x: 6, y: 36, w: 48, h: 52 },
+              { id: 'z-berth', label: 'Master King & Bath', dimensions: '265 sq ft', highlight: '36" Step-Free Roll-In', x: 56, y: 36, w: 38, h: 52 },
+            ],
+          }
+        : item.ring === 1 || item.aboundVilla
+          ? {
+              kind: 'villa_floorplan' as const,
+              title: '2BR Lock-Off Abound Villa Floorplan',
+              zones: [
+                { id: 'z-master', label: 'Master King Suite', dimensions: '420 sq ft', highlight: 'Ocean Lanai + Soaking Tub', x: 6, y: 12, w: 34, h: 76 },
+                { id: 'z-living', label: 'Full Kitchen & Living', dimensions: '540 sq ft', highlight: 'Dining + Queen Sleeper', x: 42, y: 12, w: 28, h: 76 },
+                { id: 'z-lockoff', label: 'Lock-Off Studio Suite', dimensions: '380 sq ft', highlight: 'Separate Keyed Entry + Kitchenette', x: 72, y: 12, w: 22, h: 76 },
+              ],
+            }
+          : {
+              kind: 'hotel_suite' as const,
+              title: `${item.specs.style} Floorplan (${item.specs.sqft ?? 780} sq ft)`,
+              zones: [
+                { id: 'z-terrace', label: 'Private View Balcony', dimensions: '110 sq ft', highlight: 'Panoramic Sightline', x: 6, y: 10, w: 88, h: 20 },
+                { id: 'z-bed', label: 'King Bedroom & Desk', dimensions: '390 sq ft', highlight: `${wifiMbps} Mbps Wi-Fi · Work Desk`, x: 6, y: 34, w: 54, h: 54 },
+                { id: 'z-bath', label: 'Marble Bath Sanctuary', dimensions: '210 sq ft', highlight: rollInShower ? '36" Roll-In Shower' : 'Deep Soaking Tub', x: 62, y: 34, w: 32, h: 54 },
+              ],
+            };
+
+  const extraSpecHotspots: PanoramaHotspot[] = [
+    {
+      id: 'hs-desk',
+      label: 'Workspace Desk',
+      detail: `${traitPhysics.workspaceType} · Verified ${traitPhysics.wifiMbps} Mbps symmetrical Wi-Fi.`,
+      xPct: 40,
+      yPct: 62,
+    },
+    {
+      id: 'hs-bath',
+      label: item.ring === 1 ? '2BR Lock-Off Door' : 'Bath & Accessibility Clearance',
+      detail:
+        item.ring === 1
+          ? 'Acoustic double-locked interior partition separating Master 1BR from independent Studio entrance.'
+          : `${traitPhysics.stepFreeClearanceIn}" door width · ${traitPhysics.rollInShower ? 'Zero-threshold roll-in shower verified' : 'Standard threshold tub/shower'}.`,
+      xPct: 67,
+      yPct: 36,
+    },
+  ];
+
+  const mergedHotspots = [...item.hotspots];
+  for (const eh of extraSpecHotspots) {
+    if (!mergedHotspots.some((h) => h.id === eh.id)) {
+      mergedHotspots.push(eh);
+    }
+  }
+
+  return {
+    ...item,
+    galleryUrls,
+    dateFlexCurve,
+    miniMap,
+    traitPhysics,
+    floorplan,
+    hotspots: mergedHotspots,
+  };
+}
+
+export const TRAVEL_CATALOG: TravelItem[] = generateCatalog(624).map((item, idx) =>
+  buildSpatialEnrichment(item, idx),
+);
 
 export const TRAVEL_CATALOG_BY_ID: Record<string, TravelItem> = Object.fromEntries(
   TRAVEL_CATALOG.map((item) => [item.id, item]),

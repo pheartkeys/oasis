@@ -3,6 +3,7 @@ import { TRAVEL_CATALOG } from '../data/catalog';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { createDefaultTripDna, validateTripDna } from '../core/tripDna';
+import { stageToNumericLod, type LodStage } from '../utils/lod';
 import type {
   AxisKey,
   CalendarBusyWindow,
@@ -45,8 +46,13 @@ interface OasisStoreState {
   loyaltyModalOpen: boolean;
   items: TravelItem[];
   camera: CameraState;
+  committedScale: number;
   viewport: { width: number; height: number };
   lod: LodLevel;
+  lodStage: LodStage;
+  watchlistIds: string[];
+  hoveredItemId: string | null;
+  focusSource: 'click' | 'zoom' | 'mcp' | null;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -74,8 +80,12 @@ interface OasisStoreState {
 
   // Actions
   setCamera: (camera: CameraState) => void;
+  setCommittedScale: (scale: number) => void;
   setViewport: (width: number, height: number) => void;
   setLod: (lod: LodLevel) => void;
+  setLodStage: (stage: LodStage) => void;
+  toggleWatchlist: (itemId: string) => void;
+  setHoveredItemId: (itemId: string | null) => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -105,7 +115,7 @@ interface OasisStoreState {
   unpinFromTrip: (segmentId: string) => void;
   confirmAllTripSegments: () => void;
   setScopedRegion: (region: string | null) => void;
-  setFocusedItem: (itemId: string | null, lod?: 3 | 4 | null) => void;
+  setFocusedItem: (itemId: string | null, lod?: 3 | 4 | null, source?: 'click' | 'zoom' | 'mcp') => void;
   setViewMode: (mode: ViewMode) => void;
   setLayoutResult: (result: TreemapLayoutResult) => void;
   setLayoutComputing: (computing: boolean) => void;
@@ -188,11 +198,16 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   loyaltyModalOpen: false,
   items: TRAVEL_CATALOG,
   camera: computeInitialCamera(INITIAL_LAYOUT),
+  committedScale: 0.92,
   viewport: {
     width: typeof window !== 'undefined' ? window.innerWidth : 1440,
     height: typeof window !== 'undefined' ? window.innerHeight : 900,
   },
   lod: 1,
+  lodStage: 'LOD 1',
+  watchlistIds: ['hero-alaskan-glacier-cruise', 'mvc-maui-ocean-club'],
+  hoveredItemId: null,
+  focusSource: null,
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -219,8 +234,17 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   notifications: [],
 
   setCamera: (camera) => set({ camera }),
+  setCommittedScale: (committedScale) => set({ committedScale }),
   setViewport: (width, height) => set({ viewport: { width, height } }),
   setLod: (lod) => set({ lod }),
+  setLodStage: (lodStage) => set({ lodStage, lod: stageToNumericLod(lodStage) }),
+  toggleWatchlist: (itemId) =>
+    set((state) => ({
+      watchlistIds: state.watchlistIds.includes(itemId)
+        ? state.watchlistIds.filter((id) => id !== itemId)
+        : [...state.watchlistIds, itemId],
+    })),
+  setHoveredItemId: (hoveredItemId) => set({ hoveredItemId }),
 
   requestCameraGlide: (glide) =>
     set({
@@ -708,10 +732,11 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
 
   setScopedRegion: (scopedRegion) => set({ scopedRegion }),
 
-  setFocusedItem: (focusedItemId, lod) =>
+  setFocusedItem: (focusedItemId, lod, source) =>
     set({
       focusedItemId,
       focusedLod: focusedItemId ? (lod ?? 3) : null,
+      focusSource: focusedItemId ? (source ?? 'click') : null,
     }),
 
   setViewMode: (viewMode) => set({ viewMode }),

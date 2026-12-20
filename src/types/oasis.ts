@@ -92,6 +92,48 @@ export interface BonvoyBridgeMetadata {
   brand: string;
 }
 
+export interface DateFlexPoint {
+  offsetDays: number;
+  label: string;
+  price: number;
+}
+
+export interface MiniMapAnchorData {
+  centerLabel: string;
+  walkMin: number;
+  transitMin: number;
+  driveMin: number;
+  anchorX: number; // 0..100
+  anchorY: number; // 0..100
+  pois: Array<{ name: string; x: number; y: number; kind: 'transit' | 'dining' | 'landmark' }>;
+}
+
+export interface TraitPhysicsSpecs {
+  wifiMbps: number;
+  workspaceType: string;
+  stepFreeClearanceIn: number;
+  rollInShower: boolean;
+  petPolicy: string;
+  petMaxLbs: number;
+}
+
+export interface SpatialFloorplanZone {
+  id: string;
+  label: string;
+  dimensions: string;
+  highlight: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SpatialFloorplanSchema {
+  kind: 'villa_floorplan' | 'aircraft_cabin' | 'cruise_deck' | 'hotel_suite';
+  title: string;
+  zones: SpatialFloorplanZone[];
+}
+
 export interface TravelItem {
   id: string;
   title: string;
@@ -112,9 +154,14 @@ export interface TravelItem {
   perkBadges: string[];
   summary: string;
   imageUrl: string;
+  galleryUrls?: string[];
   panoramaUrl: string;
   fallbackGradient: string;
   specs: ItemSpecs;
+  dateFlexCurve?: DateFlexPoint[];
+  miniMap?: MiniMapAnchorData;
+  traitPhysics?: TraitPhysicsSpecs;
+  floorplan?: SpatialFloorplanSchema;
   hotspots: PanoramaHotspot[];
   liveInventory: LiveInventory;
   isHero?: boolean;
