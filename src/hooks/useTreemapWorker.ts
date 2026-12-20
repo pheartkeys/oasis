@@ -18,6 +18,11 @@ export function useTreemapWorker() {
   const parsedIntent = useOasisStore((s) => s.parsedIntent);
   const tripConstitution = useOasisStore((s) => s.tripConstitution);
   const scopedRegion = useOasisStore((s) => s.scopedRegion);
+  const canvasScope = useOasisStore((s) => s.canvasScope);
+  const tripDna = useOasisStore((s) => s.tripDna);
+  const partnerOverlayActive = Boolean(
+    tripDna.partnerOverlays && tripDna.partnerOverlays.length > 0,
+  );
 
   const nextLayoutRequestId = useOasisStore((s) => s.nextLayoutRequestId);
   const setLayoutResult = useOasisStore((s) => s.setLayoutResult);
@@ -66,6 +71,8 @@ export function useTreemapWorker() {
       parsedIntent,
       constitution: tripConstitution,
       scopedRegion,
+      canvasScope,
+      partnerOverlayActive,
     };
 
     if (workerRef.current) {
@@ -75,10 +82,12 @@ export function useTreemapWorker() {
       setLayoutResult(result);
     }
   }, [
+    canvasScope,
     effectiveCostMode,
     items,
     nextLayoutRequestId,
     parsedIntent,
+    partnerOverlayActive,
     scopedRegion,
     searchMode,
     setLayoutResult,

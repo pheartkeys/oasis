@@ -29,7 +29,12 @@ export function evaluateItemMatchesFilters(
   intent: ParsedSearchIntent | null,
   effectiveCostMode: boolean,
   scopedRegion: string | null,
+  canvasScope: 'open_market_plus_member' | 'member_portfolio_only' = 'open_market_plus_member',
 ): boolean {
+  if (canvasScope === 'member_portfolio_only' && item.ring !== 1 && item.ring !== 2) {
+    return false;
+  }
+
   if (scopedRegion) {
     const scopeLower = scopedRegion.toLowerCase();
     const matchesScope =
@@ -88,9 +93,18 @@ export function computeItemPriority(
   effectiveCostMode: boolean,
   matchesSearch: boolean,
   searchMode: SearchMode,
+  partnerOverlayActive = false,
 ): { score: number; reasons: string[] } {
   let score = item.basePriority;
   const reasons: string[] = [];
+
+  if (partnerOverlayActive && item.ring === 1 && item.aboundVilla) {
+    score *= 1.38;
+    reasons.push(`Abound Villa · $0.8148/pt FIFO baseline`);
+  } else if (partnerOverlayActive && item.ring === 2 && item.bonvoyBridge) {
+    score *= 1.18;
+    reasons.push(`Bonvoy Bridge · Linked Elite + 5th-Night-Free`);
+  }
 
   if (item.isHero) {
     score *= 1.18;
@@ -328,12 +342,16 @@ export function buildSpatialTreemapLayout(
   let matchedCount = 0;
   const activePool: { item: TravelItem; matchesSearch: boolean }[] = [];
 
+  const canvasScope = req.canvasScope ?? 'open_market_plus_member';
+  const partnerOverlayActive = Boolean(req.partnerOverlayActive);
+
   for (const item of req.items) {
     const matches = evaluateItemMatchesFilters(
       item,
       req.parsedIntent,
       req.effectiveCostMode,
       req.scopedRegion,
+      canvasScope,
     );
     if (matches) matchedCount += 1;
 
@@ -375,6 +393,7 @@ export function buildSpatialTreemapLayout(
       req.effectiveCostMode,
       matchesSearch,
       req.searchMode,
+      partnerOverlayActive,
     );
     return {
       item,

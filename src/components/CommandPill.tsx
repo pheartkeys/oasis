@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
+  Compass,
   Filter,
   Link2,
+  Mail,
+  MapPin,
   Mic,
   MicOff,
   Plus,
@@ -12,14 +16,20 @@ import {
 } from 'lucide-react';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { classifyTripDnaDeterministic } from '../core/tripDna';
+import {
+  parseConfirmationEmailOrPnr,
+  parseIcsCalendar,
+  parseSavedPlaces,
+  parseSocialInspiration,
+} from '../services/ingestionService';
 import { useOasisStore } from '../store/oasisStore';
 import { dispatchVoiceUtterance, voiceController } from '../voice/reflexGrammar';
 
 const QUICK_PROMPTS = [
   'warm beach resort under $2,500',
+  'Abound Marriott Vacation Club Maui villa',
   'private jet charter Amalfi',
   'top rated boutique hotel direct flight',
-  'Alaskan glacier cruise',
   'A-frame mountain cabin under $1,000',
 ];
 
@@ -30,6 +40,22 @@ const QUICK_VOICE_REFLEXES = [
   'spotlight mode',
   'reset view',
 ];
+
+const SAMPLE_PNR_EMAIL = `Subject: Marriott's Maui Ocean Club Confirmation #MVC8842
+Check-In: 2027-03-14 | Check-Out: 2027-03-19
+Destination: Maui, Hawaii | 1BR Oceanview Villa | Total Taxes: $195`;
+
+const SAMPLE_ICS = `BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20270316T140000Z
+DTEND:20270317T180000Z
+SUMMARY:Q1 Board Offsite Keynote
+END:VEVENT
+END:VCALENDAR`;
+
+const SAMPLE_SAVED_PLACES = `Name,Location,Category
+Osteria Mozza Positano,Amalfi Coast Italy,Culinary
+Nanzan-so Tea Garden,Kyoto Japan,Experience`;
 
 export function CommandPill() {
   const searchQuery = useOasisStore((s) => s.searchQuery);
@@ -47,16 +73,24 @@ export function CommandPill() {
   const setSearchMode = useOasisStore((s) => s.setSearchMode);
   const setYAxis = useOasisStore((s) => s.setYAxis);
   const setXAxis = useOasisStore((s) => s.setXAxis);
+  const setScopedRegion = useOasisStore((s) => s.setScopedRegion);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
-  const importSocialItem = useOasisStore((s) => s.importSocialItem);
+  const addCustomItems = useOasisStore((s) => s.addCustomItems);
+  const importConfirmedSegment = useOasisStore((s) => s.importConfirmedSegment);
+  const addCalendarBusyWindows = useOasisStore((s) => s.addCalendarBusyWindows);
   const pushNotification = useOasisStore((s) => s.pushNotification);
 
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [ingestTab, setIngestTab] = useState<'social' | 'email' | 'calendar'>('social');
   const [socialUrl, setSocialUrl] = useState('');
   const [socialLabel, setSocialLabel] = useState('');
+  const [emailText, setEmailText] = useState('');
+  const [lastImportedRegion, setLastImportedRegion] = useState<string | null>(null);
+  const [calendarOrPlacesText, setCalendarOrPlacesText] = useState('');
+  const [pendingFocusItemId, setPendingFocusItemId] = useState<string | null>(null);
   const debounceRef = useRef<number | null>(null);
 
-  // 250ms debounced 4D Natural-Language Intent Parser + Spatial Steering
+  // 250ms debounced 4D Natural-Language Intent Parser + Trip DNA Classifier + Spatial Steering
   useEffect(() => {
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current);
@@ -85,7 +119,6 @@ export function CommandPill() {
           .catch(() => {});
       }
 
-      // Auto-steer Y or X axes if the natural query expressed a clear spatial dimension
       if (intent.spatialBounds.suggestedYAxis) {
         setYAxis(intent.spatialBounds.suggestedYAxis);
       }
@@ -100,6 +133,23 @@ export function CommandPill() {
       }
     };
   }, [searchQuery, applyParsedIntent, setXAxis, setYAxis]);
+
+  // Arc camera smoothly to newly ingested social inspiration tile once layout includes it
+  useEffect(() => {
+    if (!pendingFocusItemId || isLayoutComputing) return;
+    const rect = layout.rectsById[pendingFocusItemId];
+    if (!rect) return;
+    setPendingFocusItemId(null);
+    const targetScale = 1.35;
+    requestCameraGlide({
+      x: viewport.width / 2 - (rect.x + rect.width / 2) * targetScale,
+      y: viewport.height / 2 - (rect.y + rect.height / 2) * targetScale,
+      scale: targetScale,
+      source: 'ai_mcp',
+      durationMs: 540,
+      arcZoom: true,
+    });
+  }, [isLayoutComputing, layout, pendingFocusItemId, requestCameraGlide, viewport.height, viewport.width]);
 
   // After a search layout settles, smoothly arc the camera toward the strongest matching cluster
   const lastArcKeyRef = useRef<string>('');
@@ -135,15 +185,56 @@ export function CommandPill() {
   const handleSocialImport = (e: React.FormEvent) => {
     e.preventDefault();
     const url = socialUrl.trim() || 'https://www.tiktok.com/@luxurytravel/video/amalfi-lemon-villa';
-    const created = importSocialItem(url, socialLabel);
+    const created = parseSocialInspiration(url, socialLabel);
+    addCustomItems([created]);
+    setPendingFocusItemId(created.id);
     setSocialUrl('');
     setSocialLabel('');
     setPlusMenuOpen(false);
     pushNotification({
       title: `Imported from ${created.sourceAttribution}`,
-      body: `"${created.title}" dropped onto your mosaic as a priority-boosted tile.`,
+      body: `"${created.title}" dropped onto your mosaic — arcing camera to tile.`,
       channel: 'system',
     });
+  };
+
+  const handleEmailPnrImport = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = emailText.trim() || SAMPLE_PNR_EMAIL;
+    const parsed = parseConfirmationEmailOrPnr(raw);
+    importConfirmedSegment(parsed.segment);
+    setLastImportedRegion(parsed.detectedRegion);
+    setEmailText('');
+    pushNotification({
+      title: `PNR ${parsed.segment.pnr} Imported`,
+      body: `Added confirmed "${parsed.segment.title}" to Trip Dock.`,
+      channel: 'system',
+    });
+  };
+
+  const handleCalendarOrPlacesImport = (mode: 'ics' | 'places') => {
+    const raw =
+      calendarOrPlacesText.trim() || (mode === 'ics' ? SAMPLE_ICS : SAMPLE_SAVED_PLACES);
+    if (mode === 'ics') {
+      const windows = parseIcsCalendar(raw);
+      addCalendarBusyWindows(windows);
+      pushNotification({
+        title: `Imported ${windows.length} Calendar Busy Window(s)`,
+        body: 'Trip Dock will now automatically flag date conflicts.',
+        channel: 'system',
+      });
+    } else {
+      const places = parseSavedPlaces(raw);
+      addCustomItems(places);
+      if (places[0]) setPendingFocusItemId(places[0].id);
+      pushNotification({
+        title: `Imported ${places.length} Saved Map Place(s)`,
+        body: 'Pinned as priority-boosted Saved Inspiration tiles on your mosaic.',
+        channel: 'system',
+      });
+    }
+    setCalendarOrPlacesText('');
+    setPlusMenuOpen(false);
   };
 
   return (
@@ -200,13 +291,13 @@ export function CommandPill() {
         )}
       </div>
 
-      {/* Popover for '+' Attachment / Social Link Ingestion / Quick Queries */}
+      {/* Tabbed Multi-Channel Ingestion Sheet */}
       {plusMenuOpen && (
-        <div className="pointer-events-auto oasis-glass w-full max-w-[540px] rounded-2xl p-4 space-y-3.5">
+        <div className="pointer-events-auto oasis-glass w-full max-w-[560px] rounded-2xl p-4 space-y-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              4D Search Presets &amp; Social Link Ingestion
+              Multi-Channel Ingestion &amp; 4D Presets
             </div>
             <button
               type="button"
@@ -217,68 +308,183 @@ export function CommandPill() {
             </button>
           </div>
 
-          {/* Quick 4D Search Prompts */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
-              <Filter className="h-3 w-3" /> Instant 4D Queries
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_PROMPTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery(q);
-                    setPlusMenuOpen(false);
-                  }}
-                  className="rounded-full bg-white/[0.06] hover:bg-amber-400/20 border border-white/10 hover:border-amber-400/45 px-2.5 py-1 text-[11px] text-zinc-200 transition cursor-pointer"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
+          {/* Ingestion Tabs */}
+          <div className="flex items-center gap-1.5 border-b border-white/10 pb-2.5">
+            {(
+              [
+                ['social', 'Social Link', <Link2 key="s" className="h-3 w-3" />],
+                ['email', 'Email / PNR', <Mail key="e" className="h-3 w-3" />],
+                ['calendar', 'Calendar (.ics) & Maps', <Calendar key="c" className="h-3 w-3" />],
+              ] as const
+            ).map(([id, label, icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setIngestTab(id)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  ingestTab === id
+                    ? 'bg-amber-400 text-black font-semibold'
+                    : 'bg-white/[0.06] text-zinc-300 hover:text-white'
+                }`}
+              >
+                {icon} {label}
+              </button>
+            ))}
           </div>
 
-          {/* TikTok / IG / YouTube / Pinterest Ingestion */}
-          <form
-            onSubmit={handleSocialImport}
-            className="space-y-2 pt-2.5 border-t border-white/10"
-          >
-            <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
-              <Link2 className="h-3 w-3 text-amber-300" /> Drop TikTok / Instagram / YouTube Link
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
-              <input
-                type="text"
-                value={socialUrl}
-                onChange={(e) => setSocialUrl(e.target.value)}
-                placeholder="https://tiktok.com/@travel/... or instagram.com/reel/..."
-                className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+          {ingestTab === 'social' && (
+            <>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
+                  <Filter className="h-3 w-3" /> Instant 4D Queries
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery(q);
+                        setPlusMenuOpen(false);
+                      }}
+                      className="rounded-full bg-white/[0.06] hover:bg-amber-400/20 border border-white/10 hover:border-amber-400/45 px-2.5 py-1 text-[11px] text-zinc-200 transition cursor-pointer"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <form onSubmit={handleSocialImport} className="space-y-2 pt-2 border-t border-white/10">
+                <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
+                  <Link2 className="h-3 w-3 text-amber-300" /> TikTok / Instagram / YouTube / Pinterest URL
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                  <input
+                    type="text"
+                    value={socialUrl}
+                    onChange={(e) => setSocialUrl(e.target.value)}
+                    placeholder="https://tiktok.com/@travel/... or instagram.com/reel/..."
+                    className="rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="oasis-amber-btn rounded-xl px-3.5 py-2 text-xs whitespace-nowrap cursor-pointer"
+                  >
+                    Extract &amp; Fly
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={socialLabel}
+                  onChange={(e) => setSocialLabel(e.target.value)}
+                  placeholder="Optional custom venue label (e.g., Positano Lemon Grove Villa)"
+                  className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-1.5 text-[11px] text-zinc-200 placeholder:text-zinc-500 focus:border-amber-400/50 focus:outline-none"
+                />
+              </form>
+            </>
+          )}
+
+          {ingestTab === 'email' && (
+            <form onSubmit={handleEmailPnrImport} className="space-y-2.5">
+              <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
+                <span>Paste confirmation email or flight/hotel PNR text</span>
+                <button
+                  type="button"
+                  onClick={() => setEmailText(SAMPLE_PNR_EMAIL)}
+                  className="text-amber-300 hover:underline cursor-pointer"
+                >
+                  Load Sample PNR
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={emailText}
+                onChange={(e) => setEmailText(e.target.value)}
+                placeholder="Paste confirmation email, flight PNR, or hotel reservation..."
+                className="w-full rounded-xl bg-black/50 border border-white/15 p-2.5 font-mono-tabular text-[11px] text-white placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
               />
-              <button
-                type="submit"
-                className="oasis-amber-btn rounded-xl px-3.5 py-2 text-xs whitespace-nowrap cursor-pointer"
-              >
-                Extract Tile
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                {lastImportedRegion ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScopedRegion(lastImportedRegion);
+                      setPlusMenuOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-1.5 text-[11px] text-amber-200 cursor-pointer"
+                  >
+                    <Compass className="h-3.5 w-3.5" /> Re-Scope Mosaic to {lastImportedRegion}
+                  </button>
+                ) : (
+                  <span className="text-[10.5px] text-zinc-500">
+                    Inserts confirmed TripSegment into Trip Dock
+                  </span>
+                )}
+                <button
+                  type="submit"
+                  className="oasis-amber-btn rounded-xl px-4 py-1.5 text-xs cursor-pointer"
+                >
+                  Import Confirmed PNR
+                </button>
+              </div>
+            </form>
+          )}
+
+          {ingestTab === 'calendar' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
+                <span>Paste `.ics` calendar or Google Maps JSON/CSV</span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCalendarOrPlacesText(SAMPLE_ICS)}
+                    className="text-amber-300 hover:underline cursor-pointer"
+                  >
+                    Sample .ics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalendarOrPlacesText(SAMPLE_SAVED_PLACES)}
+                    className="text-sky-300 hover:underline cursor-pointer"
+                  >
+                    Sample Maps CSV
+                  </button>
+                </div>
+              </div>
+              <textarea
+                rows={3}
+                value={calendarOrPlacesText}
+                onChange={(e) => setCalendarOrPlacesText(e.target.value)}
+                placeholder="BEGIN:VCALENDAR... or Name,Location,Category"
+                className="w-full rounded-xl bg-black/50 border border-white/15 p-2.5 font-mono-tabular text-[11px] text-white placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCalendarOrPlacesImport('ics')}
+                  className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/18 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-amber-300" /> Import .ics Busy Dates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCalendarOrPlacesImport('places')}
+                  className="oasis-amber-btn inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs cursor-pointer"
+                >
+                  <MapPin className="h-3.5 w-3.5" /> Import Saved Places
+                </button>
+              </div>
             </div>
-            <input
-              type="text"
-              value={socialLabel}
-              onChange={(e) => setSocialLabel(e.target.value)}
-              placeholder="Optional custom venue label (e.g., Positano Lemon Grove Villa)"
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-1.5 text-[11px] text-zinc-200 placeholder:text-zinc-500 focus:border-amber-400/50 focus:outline-none"
-            />
-          </form>
+          )}
         </div>
       )}
 
       {/* Persistent oasis-ui Bottom Command Pill */}
       <div className="pointer-events-auto oasis-glass flex w-full max-w-[460px] xl:max-w-[600px] items-center gap-2 rounded-full p-1.5 pl-2 pr-2 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
-        {/* '+' Social / Filter Attachment Trigger */}
         <button
           type="button"
-          aria-label="Open filters and social link ingestion"
+          aria-label="Open filters and multi-channel ingestion"
           onClick={() => setPlusMenuOpen((v) => !v)}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer ${
             plusMenuOpen
@@ -289,7 +495,6 @@ export function CommandPill() {
           <Plus className={`h-4 w-4 transition-transform ${plusMenuOpen ? 'rotate-45' : ''}`} />
         </button>
 
-        {/* Natural-Language 4D Search Input */}
         <div className="relative flex flex-1 items-center gap-2">
           <Search className="h-4 w-4 shrink-0 text-zinc-400" />
           <input
@@ -318,7 +523,6 @@ export function CommandPill() {
           )}
         </div>
 
-        {/* Reflow vs Spotlight Mode Toggle */}
         <button
           type="button"
           title={
@@ -337,7 +541,6 @@ export function CommandPill() {
           <span>{searchMode === 'reflow' ? 'Reflow' : 'Spotlight'}</span>
         </button>
 
-        {/* Animated Voice Waveform Toggle Button (Skydive / Freefall Reflex Voice Ready) */}
         <button
           type="button"
           aria-label={voiceListening ? 'Stop voice control' : 'Start voice control'}

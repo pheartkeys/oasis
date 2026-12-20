@@ -145,6 +145,16 @@ export const MosaicCard = React.memo(function MosaicCard({
           <span className="rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium tracking-wide text-zinc-200 backdrop-blur-md border border-white/10">
             {VERTICAL_LABELS[item.vertical]}
           </span>
+          {item.ring === 1 && (
+            <span className="rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-black">
+              Abound Villa
+            </span>
+          )}
+          {item.ring === 2 && (
+            <span className="rounded-full bg-sky-400/85 px-2 py-0.5 text-[10px] font-semibold text-black">
+              Bonvoy Bridge
+            </span>
+          )}
           {item.isSocialImport && (
             <span className="rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-black">
               {item.sourceAttribution}
@@ -218,11 +228,18 @@ export const MosaicCard = React.memo(function MosaicCard({
           )}
         </div>
 
-        {/* LOD 2: Concise summary or On-Trip Offline QR Preview */}
+        {/* LOD 2: Concise summary + Ring 1 $0.8148/pt & Bonvoy Dilution Context */}
         {showLod2 && viewMode !== 'on_trip' && (
-          <p className="line-clamp-2 text-[11px] leading-snug text-zinc-200/85">
-            {item.summary}
-          </p>
+          <>
+            <p className="line-clamp-2 text-[11px] leading-snug text-zinc-200/85">
+              {item.summary}
+            </p>
+            {item.ring === 1 && item.aboundVilla && (
+              <div className="truncate rounded-md bg-amber-950/75 px-2 py-0.5 font-mono-tabular text-[9.5px] text-amber-200 border border-amber-400/30">
+                $0.8148/pt dues · Avoid 45:1–75:1 Bonvoy dilution unless expiring
+              </div>
+            )}
+          </>
         )}
 
         {showLod2 && viewMode === 'on_trip' && (
@@ -386,6 +403,9 @@ export function FocusedLodOverlay() {
   const advisorCommission = Math.round((rawTotal * item.specs.commissionPct) / 100);
 
   const handlePinOrReserve = (openCheckoutNotice: boolean) => {
+    const resolvedTierName = activeSplit
+      ? `${selectedVillaLayout} · ${activeSplit.title.split('·')[1]?.trim() ?? tier.name}`
+      : tier.name;
     pinToTrip({
       itemId: item.id,
       title: item.title,
@@ -393,7 +413,7 @@ export function FocusedLodOverlay() {
       location: item.location,
       region: item.region,
       imageUrl: item.imageUrl,
-      tierName: activeSplit ? `${selectedVillaLayout} · ${activeSplit.title.split('·')[1]?.trim() ?? tier.name}` : tier.name,
+      tierName: resolvedTierName,
       adults,
       children,
       checkIn,
@@ -407,7 +427,7 @@ export function FocusedLodOverlay() {
     });
     pushNotification({
       title: openCheckoutNotice ? 'Offer Staged in Trip Dock' : 'Pinned to Trip Dock',
-      body: `${item.title} (${tier.name}) locked at $${liveTotal.toLocaleString()} for ${adults + children} guests.`,
+      body: `${item.title} (${resolvedTierName}) locked at $${liveTotal.toLocaleString()} for ${adults + children} guests.`,
       channel: 'system',
     });
   };
@@ -761,7 +781,7 @@ export function FocusedLodOverlay() {
                         key={vl}
                         type="button"
                         onClick={() => setSelectedVillaLayout(vl)}
-                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-medium whitespace-nowrap cursor-pointer ${
                           selectedVillaLayout === vl
                             ? 'bg-amber-400 text-black'
                             : 'bg-black/40 text-zinc-300 hover:text-white'
@@ -858,7 +878,11 @@ export function FocusedLodOverlay() {
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-white">{t.name}</span>
                         <span className="font-mono-tabular text-xs font-semibold text-amber-300">
-                          {t.priceDelta === 0 ? 'Included' : `+$${t.priceDelta.toLocaleString()}`}
+                          {t.priceDelta === 0
+                            ? 'Included'
+                            : t.priceDelta > 0
+                              ? `+$${t.priceDelta.toLocaleString()}`
+                              : `-$${Math.abs(t.priceDelta).toLocaleString()}`}
                         </span>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">

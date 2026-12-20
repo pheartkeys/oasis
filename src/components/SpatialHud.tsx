@@ -16,8 +16,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AXIS_META } from '../data/catalog';
+import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
 import { LOD_LABELS } from '../core/lod';
+import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useOasisStore } from '../store/oasisStore';
 import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
 
@@ -89,7 +90,25 @@ export function SpatialHud() {
   const setProviderHubOpen = useOasisStore((s) => s.setProviderHubOpen);
   const setLoyaltyModalOpen = useOasisStore((s) => s.setLoyaltyModalOpen);
   const tripDna = useOasisStore((s) => s.tripDna);
+  const tripDock = useOasisStore((s) => s.tripDock);
+  const canvasScope = useOasisStore((s) => s.canvasScope);
+  const setCanvasScope = useOasisStore((s) => s.setCanvasScope);
+  const setSearchQuery = useOasisStore((s) => s.setSearchQuery);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
+
+  const aboundOverlay = tripDna.partnerOverlays?.find(
+    (o) => o.overlayId === 'partner:mvc_abound',
+  );
+
+  const watcherAlerts = useMemo(
+    () =>
+      evaluateProactiveWatchers({
+        tripDna,
+        tripDock,
+        catalogById: TRAVEL_CATALOG_BY_ID,
+      }),
+    [tripDna, tripDock],
+  );
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const setGuideCallouts = useOasisStore((s) => s.setGuideCallouts);
   const clearGuideCallouts = useOasisStore((s) => s.clearGuideCallouts);
@@ -236,50 +255,79 @@ export function SpatialHud() {
 
   return (
     <>
-      {/* TOP-LEFT: Oasis Brand + Mode Switcher + Scoped Region Pill */}
-      <div className="pointer-events-none fixed left-4 top-3.5 z-30 flex flex-wrap items-center gap-2">
-        <div className="pointer-events-auto oasis-glass flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
-          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.5)]">
-            O
+      {/* TOP-LEFT: Oasis Brand + Mode Switcher + Co-Branded Partner Scope Row */}
+      <div className="pointer-events-none fixed left-4 top-3.5 z-30 flex flex-col items-start gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="pointer-events-auto oasis-glass flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.5)]">
+              O
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-white">Oasis</span>
+            <span className="hidden 2xl:inline text-[10px] font-mono-tabular text-zinc-400 border-l border-white/10 pl-2">
+              {layout.totalItems} tiles · {layout.cols}×{layout.rows} grid
+            </span>
           </div>
-          <span className="text-sm font-semibold tracking-tight text-white">Oasis</span>
-          <span className="hidden xl:inline text-[10px] font-mono-tabular text-zinc-400 border-l border-white/10 pl-2">
-            {layout.totalItems} tiles · {layout.cols}×{layout.rows} grid
-          </span>
+
+          {/* Mode Switcher */}
+          <div className="pointer-events-auto oasis-glass-subtle flex items-center rounded-full p-0.5">
+            {viewModes.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setViewMode(m.id)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                  viewMode === m.id
+                    ? m.id === 'advisor_pro'
+                      ? 'bg-violet-500/85 text-white shadow-sm'
+                      : 'bg-white/15 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {m.icon}
+                <span>{m.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="pointer-events-auto oasis-glass-subtle flex items-center rounded-full p-0.5">
-          {viewModes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setViewMode(m.id)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                viewMode === m.id
-                  ? m.id === 'advisor_pro'
-                    ? 'bg-violet-500/85 text-white shadow-sm'
-                    : 'bg-white/15 text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {m.icon}
-              <span>{m.label}</span>
-            </button>
-          ))}
-        </div>
+        {(aboundOverlay || scopedRegion) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {aboundOverlay && (
+              <div className="pointer-events-auto oasis-glass flex items-center gap-1 rounded-full p-0.5 border border-amber-400/45">
+                <span className="px-2 text-[10px] font-bold text-amber-300 whitespace-nowrap">
+                  MVC {aboundOverlay.memberTier.replace('_', ' ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCanvasScope(
+                      canvasScope === 'open_market_plus_member'
+                        ? 'member_portfolio_only'
+                        : 'open_market_plus_member',
+                    )
+                  }
+                  className="rounded-full bg-amber-400/20 hover:bg-amber-400/30 px-2.5 py-0.5 text-[10px] font-semibold text-amber-100 whitespace-nowrap transition cursor-pointer"
+                >
+                  {canvasScope === 'open_market_plus_member'
+                    ? 'All Open Market + Member Perks'
+                    : 'Member Portfolio Only'}
+                </button>
+              </div>
+            )}
 
-        {scopedRegion && (
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-400/45 px-3 py-1 text-[11px] font-medium text-amber-200 backdrop-blur-xl">
-            <span>Scoped: {scopedRegion}</span>
-            <button
-              type="button"
-              aria-label="Clear scoped region"
-              onClick={() => setScopedRegion(null)}
-              className="rounded-full p-0.5 hover:bg-amber-400/25 cursor-pointer"
-            >
-              <X className="h-3 w-3" />
-            </button>
+            {scopedRegion && (
+              <div className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-400/45 px-3 py-1 text-[11px] font-medium text-amber-200 backdrop-blur-xl">
+                <span>Scoped: {scopedRegion}</span>
+                <button
+                  type="button"
+                  aria-label="Clear scoped region"
+                  onClick={() => setScopedRegion(null)}
+                  className="rounded-full p-0.5 hover:bg-amber-400/25 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -398,9 +446,9 @@ export function SpatialHud() {
         {/* Collapsible Density Minimap */}
         {minimapOpen && layout.cols > 0 && (
           <div className="pointer-events-auto oasis-glass rounded-2xl p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] text-zinc-400">
-              <span className="font-medium text-zinc-300">Spatial Minimap</span>
-              <span className="font-mono-tabular">
+            <div className="flex items-center justify-between gap-3 text-[10px] text-zinc-400">
+              <span className="font-medium text-zinc-300 whitespace-nowrap">Spatial Minimap</span>
+              <span className="font-mono-tabular whitespace-nowrap">
                 {xMeta.shortLabel} × {yMeta.shortLabel}
               </span>
             </div>
@@ -526,6 +574,43 @@ export function SpatialHud() {
                 <span>Packed &amp; Active</span>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Calm Proactive Concierge Opportunity & Cliff Pills */}
+        {watcherAlerts.length > 0 && (
+          <div className="pointer-events-auto flex flex-col gap-1.5 w-80">
+            {watcherAlerts.slice(0, 2).map((alert) => (
+              <button
+                key={alert.id}
+                type="button"
+                onClick={() => {
+                  if (alert.suggestedQuery) {
+                    setSearchQuery(alert.suggestedQuery);
+                  } else {
+                    setLoyaltyModalOpen(true);
+                  }
+                }}
+                className={`oasis-glass flex items-start justify-between gap-2 rounded-xl px-3.5 py-2 text-left text-xs border transition cursor-pointer ${
+                  alert.severity === 'urgent'
+                    ? 'border-amber-400/70 hover:border-amber-300'
+                    : 'border-emerald-400/40 hover:border-emerald-300'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-200">
+                    <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                    <span className="truncate">{alert.title}</span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[10.5px] text-zinc-300">
+                    {alert.summary}
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                  {alert.actionLabel}
+                </span>
+              </button>
+            ))}
           </div>
         )}
 

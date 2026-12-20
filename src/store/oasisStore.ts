@@ -97,6 +97,8 @@ interface OasisStoreState {
   addCalendarBusyWindows: (windows: CalendarBusyWindow[]) => void;
   setProviderHubOpen: (open: boolean) => void;
   setLoyaltyModalOpen: (open: boolean) => void;
+  addCustomItems: (newItems: TravelItem[]) => void;
+  importConfirmedSegment: (segment: Omit<TripDockSegment, 'segmentId'>) => void;
   hydrateCanonicalState: () => Promise<void>;
   persistCanonicalState: () => void;
   pinToTrip: (segment: Omit<TripDockSegment, 'segmentId' | 'status'>) => void;
@@ -467,6 +469,27 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   setProviderHubOpen: (providerHubOpen) => set({ providerHubOpen }),
   setLoyaltyModalOpen: (loyaltyModalOpen) => set({ loyaltyModalOpen }),
 
+  addCustomItems: (newItems) => {
+    if (newItems.length === 0) return;
+    set((state) => ({
+      items: [...newItems, ...state.items],
+    }));
+  },
+
+  importConfirmedSegment: (segment) => {
+    set((state) => ({
+      tripDock: [
+        ...state.tripDock,
+        {
+          ...segment,
+          segmentId: `pnr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        },
+      ],
+      tripDockOpen: true,
+    }));
+    get().persistCanonicalState();
+  },
+
   hydrateCanonicalState: async () => {
     const roomId = get().roomId;
     try {
@@ -811,7 +834,7 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
           timestamp: Date.now(),
         },
         ...state.notifications,
-      ].slice(0, 4),
+      ].slice(0, 2),
     })),
 
   dismissNotification: (id) =>
