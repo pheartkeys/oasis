@@ -13,13 +13,16 @@ import {
   Sliders,
   Sparkles,
   Target,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
 import { LOD_STAGE_META, LOD_STAGE_ORDER, type LodStage } from '../utils/lod';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
+import type { ParticipantRole } from '../multiplayer/roomSync';
 import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
 
 const AXIS_OPTIONS: AxisKey[] = [
@@ -95,6 +98,18 @@ export function SpatialHud() {
   const setCanvasScope = useOasisStore((s) => s.setCanvasScope);
   const setSearchQuery = useOasisStore((s) => s.setSearchQuery);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
+
+  const peers = useMultiplayerStore((s) => s.peers);
+  const localRole = useMultiplayerStore((s) => s.localRole);
+  const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
+  const followingPeerId = useMultiplayerStore((s) => s.followingPeerId);
+  const simulateCoPlanners = useMultiplayerStore((s) => s.simulateCoPlanners);
+  const multiplayerDrawerOpen = useMultiplayerStore((s) => s.multiplayerDrawerOpen);
+  const setLocalRole = useMultiplayerStore((s) => s.setLocalRole);
+  const setConsensusViewMode = useMultiplayerStore((s) => s.setConsensusViewMode);
+  const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
+  const setMultiplayerDrawerOpen = useMultiplayerStore((s) => s.setMultiplayerDrawerOpen);
+  const toggleSimulateCoPlanners = useMultiplayerStore((s) => s.toggleSimulateCoPlanners);
 
   const aboundOverlay = tripDna.partnerOverlays?.find(
     (o) => o.overlayId === 'partner:mvc_abound',
@@ -414,6 +429,24 @@ export function SpatialHud() {
             </span>
           </button>
 
+          {/* Multiplayer Room & Consensus Drawer Trigger */}
+          <button
+            type="button"
+            onClick={() => setMultiplayerDrawerOpen(!multiplayerDrawerOpen)}
+            title="Multiplayer Spatial Room, Co-Planners & Group Consensus"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              multiplayerDrawerOpen || peers.length > 0
+                ? 'border-sky-400/65 text-sky-200'
+                : 'text-zinc-200 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 text-sky-300" />
+            <span className="hidden lg:inline">Room</span>
+            <span className="rounded-full bg-sky-400/20 px-1.5 text-[10px] font-mono-tabular text-sky-300">
+              {peers.length + 1}
+            </span>
+          </button>
+
           {/* BYOS Provider Hub Trigger */}
           <button
             type="button"
@@ -525,6 +558,33 @@ export function SpatialHud() {
                 )),
               )}
 
+              {/* Collaborator Viewport Ghost Rectangles */}
+              {peers.map((peer) => {
+                const gl = Math.max(0, Math.min(miniW - 8, (peer.viewportBounds.minX / worldW) * miniW));
+                const gt = Math.max(0, Math.min(miniH - 8, (peer.viewportBounds.minY / worldH) * miniH));
+                const gw = Math.max(
+                  10,
+                  Math.min(miniW - gl, ((peer.viewportBounds.maxX - peer.viewportBounds.minX) / worldW) * miniW),
+                );
+                const gh = Math.max(
+                  8,
+                  Math.min(miniH - gt, ((peer.viewportBounds.maxY - peer.viewportBounds.minY) / worldH) * miniH),
+                );
+                return (
+                  <div
+                    key={`ghost-${peer.userId}`}
+                    style={{
+                      left: `${gl}px`,
+                      top: `${gt}px`,
+                      width: `${gw}px`,
+                      height: `${gh}px`,
+                      borderColor: peer.color,
+                    }}
+                    className="pointer-events-none absolute rounded-[2px] border border-dashed opacity-75"
+                  />
+                );
+              })}
+
               {/* Active Viewport Rectangle */}
               <div
                 style={{
@@ -536,6 +596,142 @@ export function SpatialHud() {
                 className="pointer-events-none absolute rounded-[3px] border border-amber-400 bg-amber-400/15 shadow-[0_0_12px_rgba(245,158,11,0.4)]"
               />
             </div>
+          </div>
+        )}
+
+        {/* Multiplayer Spatial Room Drawer */}
+        {multiplayerDrawerOpen && (
+          <div className="pointer-events-auto oasis-glass w-80 rounded-2xl p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-1.5 font-semibold text-white">
+                  <Users className="h-3.5 w-3.5 text-sky-300" /> Multiplayer Spatial Room
+                </div>
+                <div className="text-[10.5px] text-zinc-400">
+                  Yjs CRDT Sync · Anti-Jump Consensus (1.6s)
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Multiplayer Drawer"
+                onClick={() => setMultiplayerDrawerOpen(false)}
+                className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Simulate 2 Co-Planners Toggle */}
+            <button
+              type="button"
+              onClick={() => toggleSimulateCoPlanners()}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 border transition cursor-pointer ${
+                simulateCoPlanners
+                  ? 'bg-sky-500/20 border-sky-400 text-sky-100'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-200 hover:border-white/25'
+              }`}
+            >
+              <span className="font-medium">Simulate 2 Co-Planners (Sarah &amp; Marcus)</span>
+              <span className="font-mono-tabular text-[10px] font-bold">
+                {simulateCoPlanners ? 'LIVE' : 'OFF'}
+              </span>
+            </button>
+
+            {/* Group View vs My View Treemap Toggle */}
+            <div className="flex items-center justify-between rounded-xl bg-black/40 border border-white/10 p-1">
+              {(['group', 'my'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setConsensusViewMode(m)}
+                  className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    consensusViewMode === m
+                      ? 'bg-amber-400 text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {m === 'group' ? 'Group View (Least-Misery)' : 'My View'}
+                </button>
+              ))}
+            </div>
+
+            {/* Participant Role Switcher */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-400">Your Role</span>
+              <select
+                aria-label="Your room role"
+                value={localRole}
+                onChange={(e) => setLocalRole(e.target.value as ParticipantRole)}
+                className="rounded-lg bg-zinc-900 border border-white/15 px-2 py-1 text-[11px] text-white"
+              >
+                <option value="Organizer">Organizer (Full + Checkout)</option>
+                <option value="Editor">Editor (Vote &amp; Pin)</option>
+                <option value="Viewer">Viewer (Read-Only)</option>
+              </select>
+            </div>
+
+            {/* Active Collaborators List (Teleport + Follow) */}
+            {peers.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                  Active Collaborators
+                </div>
+                {peers.map((peer) => {
+                  const isFollowing = followingPeerId === peer.userId;
+                  return (
+                    <div
+                      key={peer.userId}
+                      className="flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-2.5 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          style={{ backgroundColor: peer.color }}
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-black"
+                        >
+                          {peer.name[0]}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-white">{peer.name}</div>
+                          <div className="font-mono-tabular text-[9.5px] text-zinc-400">
+                            {peer.currentLod}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetScale = Math.max(1.15, camera.scale);
+                            requestCameraGlide({
+                              x: viewport.width / 2 - peer.cursor.x * targetScale,
+                              y: viewport.height / 2 - peer.cursor.y * targetScale,
+                              scale: targetScale,
+                              source: 'human',
+                              durationMs: 420,
+                              arcZoom: true,
+                            });
+                          }}
+                          className="rounded-md bg-white/10 hover:bg-white/20 px-2 py-1 text-[10px] text-white cursor-pointer"
+                        >
+                          Teleport
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFollowingPeerId(isFollowing ? null : peer.userId)}
+                          className={`rounded-md px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                            isFollowing
+                              ? 'bg-amber-400 text-black'
+                              : 'bg-white/10 text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {isFollowing ? 'Following' : 'Follow'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

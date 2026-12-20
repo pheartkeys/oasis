@@ -127,6 +127,12 @@ export class OasisSqliteStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_pipeline_sessions_room ON pipeline_sessions(room_id);
+
+      CREATE TABLE IF NOT EXISTS room_crdt_snapshots (
+        room_id TEXT PRIMARY KEY,
+        snapshot_base64 TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -402,6 +408,26 @@ export class OasisSqliteStore {
       messages: JSON.parse(String(row.messages_json)),
       updatedAt: Number(row.updated_at),
     };
+  }
+
+  public saveRoomCrdtSnapshot(roomId: string, snapshot: Uint8Array): void {
+    this.db
+      .prepare(`
+        INSERT INTO room_crdt_snapshots (room_id, snapshot_base64, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(room_id) DO UPDATE SET
+          snapshot_base64 = excluded.snapshot_base64,
+          updated_at = excluded.updated_at
+      `)
+      .run(roomId, Buffer.from(snapshot).toString('base64'), Date.now());
+  }
+
+  public getRoomCrdtSnapshot(roomId: string): Uint8Array | null {
+    const row = this.db
+      .prepare('SELECT snapshot_base64 FROM room_crdt_snapshots WHERE room_id = ? LIMIT 1')
+      .get(roomId) as { snapshot_base64: string } | undefined;
+    if (!row) return null;
+    return new Uint8Array(Buffer.from(row.snapshot_base64, 'base64'));
   }
 
   public close(): void {

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
+import { AntiJumpReflowQueue } from '../multiplayer/consensusLayout';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { TreemapLayoutResult, TreemapWorkerRequest } from '../types/oasis';
 
@@ -20,6 +22,12 @@ export function useTreemapWorker() {
   const scopedRegion = useOasisStore((s) => s.scopedRegion);
   const canvasScope = useOasisStore((s) => s.canvasScope);
   const tripDna = useOasisStore((s) => s.tripDna);
+  const hoveredItemId = useOasisStore((s) => s.hoveredItemId);
+  const lodStage = useOasisStore((s) => s.lodStage);
+  const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
+  const votesByItem = useMultiplayerStore((s) => s.votesByItem);
+  const participants = useMultiplayerStore((s) => s.participants);
+  const voteRevision = useMultiplayerStore((s) => s.voteRevision);
   const partnerOverlayActive = Boolean(
     tripDna.partnerOverlays && tripDna.partnerOverlays.length > 0,
   );
@@ -30,6 +38,34 @@ export function useTreemapWorker() {
   const workerRef = useRef<Worker | null>(null);
   const latestReqIdRef = useRef<number>(1);
   const isFirstMountRef = useRef(true);
+  const prevVoteRevisionRef = useRef<number>(voteRevision);
+  const antiJumpQueueRef = useRef<AntiJumpReflowQueue<TreemapWorkerRequest> | null>(null);
+
+  const dispatchPayloadNow = (payload: TreemapWorkerRequest) => {
+    latestReqIdRef.current = payload.requestId;
+    if (workerRef.current) {
+      workerRef.current.postMessage(payload);
+    } else {
+      const result = buildSpatialTreemapLayout(payload);
+      setLayoutResult(result);
+    }
+  };
+
+  useEffect(() => {
+    const queue = new AntiJumpReflowQueue<TreemapWorkerRequest>(
+      (payload) => dispatchPayloadNow(payload),
+      1600,
+    );
+    antiJumpQueueRef.current = queue;
+    return () => {
+      queue.dispose();
+      antiJumpQueueRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    antiJumpQueueRef.current?.setInteractionState(hoveredItemId !== null, lodStage);
+  }, [hoveredItemId, lodStage]);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
@@ -59,7 +95,8 @@ export function useTreemapWorker() {
     }
 
     const requestId = nextLayoutRequestId();
-    latestReqIdRef.current = requestId;
+    const isVoteOnlyChange = prevVoteRevisionRef.current !== voteRevision;
+    prevVoteRevisionRef.current = voteRevision;
 
     const payload: TreemapWorkerRequest = {
       requestId,
@@ -73,25 +110,33 @@ export function useTreemapWorker() {
       scopedRegion,
       canvasScope,
       partnerOverlayActive,
+      consensusViewMode,
+      votesByItem,
+      participantCount: Math.max(1, Object.keys(participants).length),
     };
 
-    if (workerRef.current) {
-      workerRef.current.postMessage(payload);
+    // Anti-Jump Consensus Guard: debounce multiplayer vote-triggered re-layouts by 1600ms
+    // and pause while user hovers a card or inspects LOD 3 / LOD 4.
+    if (isVoteOnlyChange && antiJumpQueueRef.current) {
+      antiJumpQueueRef.current.enqueue(payload);
     } else {
-      const result = buildSpatialTreemapLayout(payload);
-      setLayoutResult(result);
+      dispatchPayloadNow(payload);
     }
   }, [
     canvasScope,
+    consensusViewMode,
     effectiveCostMode,
     items,
     nextLayoutRequestId,
     parsedIntent,
+    participants,
     partnerOverlayActive,
     scopedRegion,
     searchMode,
     setLayoutResult,
     tripConstitution,
+    voteRevision,
+    votesByItem,
     xAxis,
     yAxis,
   ]);

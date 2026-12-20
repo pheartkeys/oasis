@@ -1,4 +1,8 @@
 import { getAxisValue } from '../data/catalog';
+import {
+  computeGroupConsensusWeight,
+  deriveMemberScoresFromVotes,
+} from '../multiplayer/consensusLayout';
 import type {
   AxisBreakpoint,
   AxisKey,
@@ -30,7 +34,18 @@ export function evaluateItemMatchesFilters(
   effectiveCostMode: boolean,
   scopedRegion: string | null,
   canvasScope: 'open_market_plus_member' | 'member_portfolio_only' = 'open_market_plus_member',
+  anonymousMaxPriceCap?: number | null,
+  hiddenSurpriseItemIds?: string[],
 ): boolean {
+  if (hiddenSurpriseItemIds && hiddenSurpriseItemIds.includes(item.id)) {
+    return false;
+  }
+
+  if (typeof anonymousMaxPriceCap === 'number' && anonymousMaxPriceCap > 0) {
+    const cost = effectiveCostMode ? item.effectiveCost : item.price;
+    if (cost > anonymousMaxPriceCap) return false;
+  }
+
   if (canvasScope === 'member_portfolio_only' && item.ring !== 1 && item.ring !== 2) {
     return false;
   }
@@ -94,6 +109,9 @@ export function computeItemPriority(
   matchesSearch: boolean,
   searchMode: SearchMode,
   partnerOverlayActive = false,
+  consensusViewMode: 'group' | 'my' = 'group',
+  itemVote?: { upvotes: string[]; vetoes: string[] },
+  participantCount = 1,
 ): { score: number; reasons: string[] } {
   let score = item.basePriority;
   const reasons: string[] = [];
@@ -104,6 +122,27 @@ export function computeItemPriority(
   } else if (partnerOverlayActive && item.ring === 2 && item.bonvoyBridge) {
     score *= 1.18;
     reasons.push(`Bonvoy Bridge · Linked Elite + 5th-Night-Free`);
+  }
+
+  if (consensusViewMode === 'group' && itemVote && (itemVote.upvotes.length > 0 || itemVote.vetoes.length > 0)) {
+    const baseFit = Math.min(8.5, Math.max(4, item.rating * 1.4));
+    const { memberScores, vetoes } = deriveMemberScoresFromVotes(
+      baseFit,
+      itemVote,
+      Math.max(participantCount, itemVote.upvotes.length + itemVote.vetoes.length),
+    );
+    const groupRes = computeGroupConsensusWeight({
+      memberScores,
+      goalMultiplier: 1,
+      vetoes,
+    });
+    if (vetoes > 0) {
+      score *= 0.42;
+      reasons.unshift(groupRes.explanation);
+    } else {
+      score *= Math.max(0.85, Math.min(1.85, groupRes.score / 5.2));
+      reasons.unshift(`${itemVote.upvotes.length} upvoted · ${groupRes.explanation}`);
+    }
   }
 
   if (item.isHero) {
@@ -344,6 +383,9 @@ export function buildSpatialTreemapLayout(
 
   const canvasScope = req.canvasScope ?? 'open_market_plus_member';
   const partnerOverlayActive = Boolean(req.partnerOverlayActive);
+  const consensusViewMode = req.consensusViewMode ?? 'group';
+  const votesByItem = req.votesByItem ?? {};
+  const participantCount = req.participantCount ?? 1;
 
   for (const item of req.items) {
     const matches = evaluateItemMatchesFilters(
@@ -352,6 +394,8 @@ export function buildSpatialTreemapLayout(
       req.effectiveCostMode,
       req.scopedRegion,
       canvasScope,
+      req.anonymousMaxPriceCap,
+      req.hiddenSurpriseItemIds,
     );
     if (matches) matchedCount += 1;
 
@@ -394,6 +438,9 @@ export function buildSpatialTreemapLayout(
       matchesSearch,
       req.searchMode,
       partnerOverlayActive,
+      consensusViewMode,
+      votesByItem[item.id],
+      participantCount,
     );
     return {
       item,

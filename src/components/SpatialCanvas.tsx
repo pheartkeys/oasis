@@ -1,13 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Compass, RotateCcw } from 'lucide-react';
+import { Ban, Compass, RotateCcw, ThumbsUp } from 'lucide-react';
 import { commandBus } from '../core/commandBus';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import {
   resolveCameraLodStage,
+  resolveCardLodStage,
   SEMANTIC_ZOOM_THRESHOLDS,
+  stageRank,
   type LodStage,
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
+import {
+  OffscreenCollaboratorRadarPips,
+  WorldCollaboratorCursors,
+} from './CollaboratorLayer';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
 
 const MIN_SCALE = 0.4;
@@ -67,6 +74,12 @@ export function SpatialCanvas() {
   const pendingGlide = useOasisStore((s) => s.pendingGlide);
   const guideCallouts = useOasisStore((s) => s.guideCallouts);
   const guideModeActive = useOasisStore((s) => s.guideModeActive);
+
+  const peers = useMultiplayerStore((s) => s.peers);
+  const votesByItem = useMultiplayerStore((s) => s.votesByItem);
+  const localUser = useMultiplayerStore((s) => s.localUser);
+  const castVote = useMultiplayerStore((s) => s.castVote);
+  const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
 
   const setCamera = useOasisStore((s) => s.setCamera);
   const setCommittedScale = useOasisStore((s) => s.setCommittedScale);
@@ -434,6 +447,7 @@ export function SpatialCanvas() {
       if (useOasisStore.getState().focusedItemId && !(e.ctrlKey || e.metaKey)) return;
 
       e.preventDefault();
+      setFollowingPeerId(null);
       if (e.ctrlKey || e.metaKey) {
         handleZoomWheelEvent(e);
         return;
@@ -525,6 +539,7 @@ export function SpatialCanvas() {
           target.isContentEditable);
 
       if (e.key === 'Escape') {
+        setFollowingPeerId(null);
         const { isDoubleEsc } = commandBus.handleEscapePress();
         if (isDoubleEsc) {
           setFocusedItem(null);
@@ -632,6 +647,7 @@ export function SpatialCanvas() {
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || focusedItemId) return;
+    setFollowingPeerId(null);
     commandBus.signalHumanInterrupt();
     glideAnimRef.current = null;
     velocityRef.current = { vx: 0, vy: 0 };
@@ -877,6 +893,74 @@ export function SpatialCanvas() {
             {tile.items.map((rect) => {
               const item = itemsById.get(rect.id);
               if (!item) return null;
+              const vote = votesByItem[rect.id];
+              const upCount = vote?.upvotes.length ?? 0;
+              const vetoCount = vote?.vetoes.length ?? 0;
+              const hasUpvoted = vote?.upvotes.includes(localUser.userId) ?? false;
+              const hasVetoed = vote?.vetoes.includes(localUser.userId) ?? false;
+              const coViewers = peers.filter(
+                (p) => p.focusedItemId === rect.id || p.activeHoverItemId === rect.id,
+              );
+              const cardStage = resolveCardLodStage({
+                cameraStage: lodStage,
+                scale: committedScale,
+                rectWidth: rect.width,
+                rectHeight: rect.height,
+                isFocalCard: false,
+              });
+              const cRank = stageRank(cardStage);
+
+              const voteSummarySlot =
+                cRank >= 1 ? (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center justify-between gap-1.5 text-[10px]"
+                  >
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Upvote ${item.title}`}
+                        onClick={() => castVote(item.id, hasUpvoted ? 'clear' : 'upvote')}
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 border transition cursor-pointer ${
+                          hasUpvoted
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                            : 'bg-black/55 border-white/15 text-zinc-300 hover:border-emerald-400/60'
+                        }`}
+                      >
+                        <ThumbsUp className="h-2.5 w-2.5" />
+                        <span className="font-mono-tabular">{upCount}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Veto ${item.title}`}
+                        onClick={() => castVote(item.id, hasVetoed ? 'clear' : 'veto')}
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 border transition cursor-pointer ${
+                          hasVetoed
+                            ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                            : 'bg-black/55 border-white/15 text-zinc-300 hover:border-rose-400/60'
+                        }`}
+                      >
+                        <Ban className="h-2.5 w-2.5" />
+                        {vetoCount > 0 && <span className="font-mono-tabular">{vetoCount}</span>}
+                      </button>
+                    </div>
+                    {coViewers.length > 0 && (
+                      <div className="flex items-center -space-x-1">
+                        {coViewers.map((p) => (
+                          <span
+                            key={p.userId}
+                            title={`${p.name} viewing (${p.currentLod})`}
+                            style={{ backgroundColor: p.color }}
+                            className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-black ring-1 ring-black"
+                          >
+                            {p.name[0]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : null;
+
               return (
                 <MosaicCard
                   key={rect.id}
@@ -894,11 +978,15 @@ export function SpatialCanvas() {
                   onQuickPin={handleQuickPin}
                   onToggleWatchlist={toggleWatchlist}
                   onHoverChange={setHoveredItemId}
+                  voteSummarySlot={voteSummarySlot}
                 />
               );
             })}
           </div>
         ))}
+
+        {/* Collaborator World-Space Cursors */}
+        <WorldCollaboratorCursors peers={peers} committedScale={committedScale} />
 
         {/* Visual Guide Mode Overlay (counter-scaled world positions) */}
         {guideModeActive &&
@@ -972,6 +1060,24 @@ export function SpatialCanvas() {
           <span className="max-w-[110px] truncate">{pip.label}</span>
         </button>
       ))}
+
+      {/* Off-Screen Collaborator Avatar Radar Pips */}
+      <OffscreenCollaboratorRadarPips
+        peers={peers}
+        camera={camera}
+        viewport={viewport}
+        onTeleportToPeer={(peer) => {
+          const targetScale = Math.max(1.15, cameraRef.current.scale);
+          requestCameraGlide({
+            x: viewport.width / 2 - peer.cursor.x * targetScale,
+            y: viewport.height / 2 - peer.cursor.y * targetScale,
+            scale: targetScale,
+            source: 'human',
+            durationMs: 420,
+            arcZoom: true,
+          });
+        }}
+      />
 
       {/* LOD 3 Live Workbench & LOD 4 Spatial Inspection Deck */}
       <FocusedLodOverlay

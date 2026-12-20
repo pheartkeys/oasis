@@ -400,6 +400,11 @@ export interface TreemapWorkerRequest {
   scopedRegion: string | null;
   canvasScope?: CanvasScope;
   partnerOverlayActive?: boolean;
+  consensusViewMode?: 'group' | 'my';
+  votesByItem?: Record<string, { upvotes: string[]; vetoes: string[] }>;
+  participantCount?: number;
+  anonymousMaxPriceCap?: number | null;
+  hiddenSurpriseItemIds?: string[];
   tileWidth?: number;
   tileHeight?: number;
   gutter?: number;

@@ -10,6 +10,7 @@ import { OasisPipelineRouter, type PipelineRole } from './ai/pipelineRouter';
 import { OasisSecretVault } from './ai/secretStorage';
 import type { PoolStrategy } from './ai/accountPool';
 import { DuffelV2Adapter } from './travel/duffelAdapter';
+import { OasisWsRelayServer } from './multiplayer/wsRelayServer';
 import { TRAVEL_CATALOG_BY_ID } from '../src/data/catalog';
 import type {
   PersistedTravelerProfile,
@@ -26,6 +27,7 @@ const isMcpStdioMode = process.argv.includes('--mcp-stdio');
 let mainWindow: BrowserWindow | null = null;
 let sqliteStore: OasisSqliteStore | null = null;
 let mcpServer: OasisMcpServer | null = null;
+let wsRelayServer: OasisWsRelayServer | null = null;
 let mcpUrl = 'http://127.0.0.1:3847';
 
 const pendingMcpCalls = new Map<
@@ -236,6 +238,8 @@ app.whenReady().then(async () => {
   } else {
     const info = await mcpServer.startHttp(3847);
     mcpUrl = info.url;
+    wsRelayServer = new OasisWsRelayServer();
+    await wsRelayServer.start(3848);
     createWindow();
   }
 
@@ -253,6 +257,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', async () => {
+  if (wsRelayServer) await wsRelayServer.stop();
   if (mcpServer) await mcpServer.stop();
   if (sqliteStore) sqliteStore.close();
 });
