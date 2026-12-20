@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OasisTripDnaAndOverlayState",
+  "description": "Canonical Trip DNA vector and Partner Member Overlay state persisted in Oasis SQLite TripRoom and consumed by fast_intent, treemapWorker, and oasis-trip-orchestrator.",
+  "type": "object",
+  "required": [
+    "velocityMode",
+    "scarcityAnchor",
+    "activeTraits",
+    "tripConstitution"
+  ],
+  "properties": {
+    "velocityMode": {
+      "type": "string",
+      "enum": [
+        "crisis_triage",
+        "express",
+        "campaign"
+      ]
+    },
+    "scarcityAnchor": {
+      "type": "string",
+      "enum": [
+        "club_or_villa_window",
+        "award_flight_or_pet_quota",
+        "hard_event_or_permit",
+        "multi_origin_convergence",
+        "standard_balanced"
+      ]
+    },
+    "activeTraits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "vacation_ownership",
+          "points_loyalty",
+          "group_mediation",
+          "bleisure_corporate",
+          "accessibility_care_family",
+          "pets_cargo_gear",
+          "hard_anchor_crisis",
+          "advisor_pro"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "partnerOverlays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "overlayId",
+          "memberTier",
+          "canvasScope"
+        ],
+        "properties": {
+          "overlayId": {
+            "type": "string",
+            "examples": [
+              "partner:mvc_abound",
+              "partner:hgv_max",
+              "partner:dvc",
+              "partner:corporate_policy"
+            ]
+          },
+          "memberTier": {
+            "type": "string",
+            "examples": [
+              "Owner",
+              "Select",
+              "Executive",
+              "Presidential",
+              "Chairmans_Club",
+              "Reserve",
+              "Pinnacle"
+            ]
+          },
+          "linkedHotelTier": {
+            "type": "string",
+            "examples": [
+              "Bonvoy_Gold",
+              "Bonvoy_Platinum",
+              "Bonvoy_Titanium",
+              "Bonvoy_Ambassador"
+            ]
+          },
+          "useYearEnd": {
+            "type": "string",
+            "format": "date"
+          },
+          "pointBuckets": {
+            "type": "object",
+            "properties": {
+              "holdingAccount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bankedExpiring": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "currentUseYear": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "borrowableNextYear": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "enrolledWeeksAvailable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hotelLoyaltyPoints": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "canvasScope": {
+            "type": "string",
+            "enum": [
+              "open_market_plus_member",
+              "member_portfolio_only"
+            ],
+            "default": "open_market_plus_member"
+          }
+        }
+      }
+    },
+    "tripConstitution": {
+      "type": "object",
+      "required": [
+        "goals",
+        "pace"
+      ],
+      "properties": {
+        "goals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3
+        },
+        "pace": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "0.0 = Slow/Restorative, 0.5 = Balanced, 1.0 = Packed/Bucket-List"
+        }
+      }
+    }
+  }
+}

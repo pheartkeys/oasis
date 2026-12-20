@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #060709;
+    font-family: var(--font-sans);
+    color: #f4f4f5;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.oasis-glass {
+  background: linear-gradient(155deg, rgba(18, 20, 26, 0.84) 0%, rgba(10, 12, 16, 0.92) 100%);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.oasis-glass-subtle {
+  background: rgba(12, 14, 19, 0.76);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.oasis-amber-btn {
+  background: linear-gradient(180deg, #f6ad3c 0%, #d98216 100%);
+  color: #0b0907;
+  font-weight: 600;
+  box-shadow:
+    0 8px 24px rgba(245, 158, 11, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 140ms ease, box-shadow 140ms ease;
+}
+
+.oasis-amber-btn:hover {
+  filter: brightness(1.07);
+  box-shadow:
+    0 12px 30px rgba(245, 158, 11, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.oasis-amber-btn:active {
+  transform: scale(0.98);
+}
+
+@keyframes voiceWave {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-bar {
+  animation: voiceWave 1s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes guidePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.9), 0 0 28px rgba(245, 158, 11, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.55), 0 0 46px rgba(245, 158, 11, 0.75);
+  }
+}
+
+.guide-spotlight-ring {
+  animation: guidePulse 1.6s ease-in-out infinite;
+}
+
+/* Thin subtle scrollbar for LOD 3+ internal areas */
+.oasis-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.oasis-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.oasis-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+.oasis-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}

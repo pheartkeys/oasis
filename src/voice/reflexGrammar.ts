@@ -1,0 +1,334 @@
+import { commandBus } from '../core/commandBus';
+import { parse4DSearchIntent } from '../core/intentParser';
+import { useOasisStore } from '../store/oasisStore';
+
+export type ReflexActionType =
+  | 'ZOOM_IN'
+  | 'ZOOM_OUT'
+  | 'PAN_LEFT'
+  | 'PAN_RIGHT'
+  | 'PAN_UP'
+  | 'PAN_DOWN'
+  | 'RESET_VIEW'
+  | 'EFFECTIVE_COST_ON'
+  | 'EFFECTIVE_COST_OFF'
+  | 'OPEN_TRIP_DOCK'
+  | 'CLOSE_TRIP_DOCK'
+  | 'SPOTLIGHT_MODE'
+  | 'REFLOW_MODE'
+  | 'SWITCH_ON_TRIP'
+  | 'SWITCH_PLANNING'
+  | 'SWITCH_ADVISOR'
+  | 'STOP_AGENT';
+
+export interface ReflexMatch {
+  matched: boolean;
+  action?: ReflexActionType;
+  latencyMs: number;
+}
+
+const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
+  { pattern: /^(?:stop|halt|cancel|freeze|pause)$/i, action: 'STOP_AGENT' },
+  { pattern: /\b(zoom\s+in|closer|magnify)\b/i, action: 'ZOOM_IN' },
+  { pattern: /\b(zoom\s+out|step\s+back|farther|further)\b/i, action: 'ZOOM_OUT' },
+  { pattern: /\b(pan\s+left|move\s+left|go\s+left|cheaper)\b/i, action: 'PAN_LEFT' },
+  { pattern: /\b(pan\s+right|move\s+right|go\s+right)\b/i, action: 'PAN_RIGHT' },
+  { pattern: /\b(pan\s+up|move\s+up|go\s+up)\b/i, action: 'PAN_UP' },
+  { pattern: /\b(pan\s+down|move\s+down|go\s+down)\b/i, action: 'PAN_DOWN' },
+  { pattern: /\b(reset\s+view|center\s+view|home\s+view|reset\s+camera)\b/i, action: 'RESET_VIEW' },
+  { pattern: /\b(switch\s+to\s+effective\s+cost|effective\s+cost|net\s+cost|show\s+points)\b/i, action: 'EFFECTIVE_COST_ON' },
+  { pattern: /\b(raw\s+price|list\s+price|disable\s+effective\s+cost)\b/i, action: 'EFFECTIVE_COST_OFF' },
+  { pattern: /\b(open\s+trip\s+dock|show\s+trip\s+dock|my\s+trip|open\s+dock)\b/i, action: 'OPEN_TRIP_DOCK' },
+  { pattern: /\b(close\s+trip\s+dock|hide\s+trip\s+dock)\b/i, action: 'CLOSE_TRIP_DOCK' },
+  { pattern: /\b(spotlight\s+mode|switch\s+to\s+spotlight)\b/i, action: 'SPOTLIGHT_MODE' },
+  { pattern: /\b(reflow\s+mode|switch\s+to\s+reflow)\b/i, action: 'REFLOW_MODE' },
+  { pattern: /\b(on[\s-]trip\s+mode|switch\s+to\s+map|on\s+trip)\b/i, action: 'SWITCH_ON_TRIP' },
+  { pattern: /\b(planning\s+mode)\b/i, action: 'SWITCH_PLANNING' },
+  { pattern: /\b(advisor\s+mode|advisor\s+pro|backstage)\b/i, action: 'SWITCH_ADVISOR' },
+];
+
+/**
+ * Pure <50ms zero-model reflex matcher for high-frequency spatial navigation commands.
+ * Zero LLM latency, zero quota burn.
+ */
+export function matchReflexCommand(utterance: string): ReflexMatch {
+  const t0 = performance.now();
+  const clean = utterance.trim();
+  for (const rule of REFLEX_RULES) {
+    if (rule.pattern.test(clean)) {
+      return {
+        matched: true,
+        action: rule.action,
+        latencyMs: Number((performance.now() - t0).toFixed(2)),
+      };
+    }
+  }
+  return {
+    matched: false,
+    latencyMs: Number((performance.now() - t0).toFixed(2)),
+  };
+}
+
+/**
+ * Executes a matched reflex command via the PriorityCommandBus ('voice' lane),
+ * or routes non-reflex natural utterances straight to the 4D search parser.
+ */
+export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
+  const clean = utterance.trim();
+  if (!clean) return { matched: false, latencyMs: 0 };
+
+  const match = matchReflexCommand(clean);
+  const store = useOasisStore.getState();
+
+  if (!match.matched || !match.action) {
+    // Route non-reflex utterance to 4D natural-language search parser
+    commandBus.dispatch('voice', 'SEARCH', () => {
+      store.setSearchQuery(clean);
+      const intent = parse4DSearchIntent(clean);
+      store.applyParsedIntent(intent);
+      if (intent.spatialBounds.suggestedYAxis) {
+        store.setYAxis(intent.spatialBounds.suggestedYAxis);
+      }
+      store.pushNotification({
+        title: '4D Voice Search Executed',
+        body: `"${clean}" (${intent.chips.length} spatial/filter rules applied)`,
+        channel: 'voice',
+      });
+    });
+    return match;
+  }
+
+  const cur = store.camera;
+  const vw = store.viewport.width;
+  const vh = store.viewport.height;
+  const panStep = 380;
+
+  const zoomBy = (factor: number) => {
+    const nextScale = Math.max(0.4, Math.min(4.5, cur.scale * factor));
+    const cx = vw / 2;
+    const cy = vh / 2;
+    const wx = (cx - cur.x) / cur.scale;
+    const wy = (cy - cur.y) / cur.scale;
+    store.requestCameraGlide({
+      x: cx - wx * nextScale,
+      y: cy - wy * nextScale,
+      scale: nextScale,
+      source: 'voice',
+      durationMs: 300,
+    });
+  };
+
+  switch (match.action) {
+    case 'STOP_AGENT':
+      commandBus.signalHumanInterrupt();
+      store.clearGuideCallouts();
+      break;
+    case 'ZOOM_IN':
+      zoomBy(1.42);
+      break;
+    case 'ZOOM_OUT':
+      if (store.focusedItemId) {
+        store.setFocusedItem(null);
+      } else {
+        zoomBy(0.7);
+      }
+      break;
+    case 'PAN_LEFT':
+      store.requestCameraGlide({
+        x: cur.x + panStep,
+        y: cur.y,
+        scale: cur.scale,
+        source: 'voice',
+        durationMs: 320,
+      });
+      break;
+    case 'PAN_RIGHT':
+      store.requestCameraGlide({
+        x: cur.x - panStep,
+        y: cur.y,
+        scale: cur.scale,
+        source: 'voice',
+        durationMs: 320,
+      });
+      break;
+    case 'PAN_UP':
+      store.requestCameraGlide({
+        x: cur.x,
+        y: cur.y + panStep,
+        scale: cur.scale,
+        source: 'voice',
+        durationMs: 320,
+      });
+      break;
+    case 'PAN_DOWN':
+      store.requestCameraGlide({
+        x: cur.x,
+        y: cur.y - panStep,
+        scale: cur.scale,
+        source: 'voice',
+        durationMs: 320,
+      });
+      break;
+    case 'RESET_VIEW': {
+      const hero =
+        store.layout.rectsById['hero-alaskan-glacier-cruise'] ??
+        store.layout.tiles[0]?.items[0];
+      const scale = 0.92;
+      const cx = hero ? hero.x + hero.width / 2 : store.layout.worldWidth / 2;
+      const cy = hero ? hero.y + hero.height / 2 : store.layout.worldHeight / 2;
+      store.setFocusedItem(null);
+      store.requestCameraGlide({
+        x: vw / 2 - cx * scale,
+        y: vh / 2 - cy * scale,
+        scale,
+        source: 'voice',
+        durationMs: 420,
+      });
+      break;
+    }
+    case 'EFFECTIVE_COST_ON':
+      commandBus.dispatch('voice', 'SET_AXES', () => store.toggleEffectiveCostMode(true));
+      break;
+    case 'EFFECTIVE_COST_OFF':
+      commandBus.dispatch('voice', 'SET_AXES', () => store.toggleEffectiveCostMode(false));
+      break;
+    case 'OPEN_TRIP_DOCK':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setTripDockOpen(true));
+      break;
+    case 'CLOSE_TRIP_DOCK':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setTripDockOpen(false));
+      break;
+    case 'SPOTLIGHT_MODE':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setSearchMode('spotlight'));
+      break;
+    case 'REFLOW_MODE':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setSearchMode('reflow'));
+      break;
+    case 'SWITCH_ON_TRIP':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('on_trip'));
+      break;
+    case 'SWITCH_PLANNING':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('planning'));
+      break;
+    case 'SWITCH_ADVISOR':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('advisor_pro'));
+      break;
+  }
+
+  store.pushNotification({
+    title: `Reflex Voice (${match.latencyMs}ms)`,
+    body: `${match.action.replace(/_/g, ' ')} — "${clean}"`,
+    channel: 'voice',
+  });
+
+  return match;
+}
+
+interface SpeechRecognitionEventLike {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+class VoiceSessionController {
+  private recognition: SpeechRecognitionLike | null = null;
+  private active = false;
+
+  public isSupported(): boolean {
+    if (typeof window === 'undefined') return false;
+    const w = window as unknown as Record<string, unknown>;
+    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }
+
+  public start(continuous = true): boolean {
+    const store = useOasisStore.getState();
+    if (!this.isSupported()) {
+      store.setVoiceState(true, 'Listening (simulated — type or click quick voice commands)');
+      this.active = true;
+      return false;
+    }
+
+    const w = window as unknown as Record<string, new () => SpeechRecognitionLike>;
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    const rec = new Ctor();
+    rec.continuous = continuous;
+    rec.interimResults = true;
+    rec.lang = 'en-US';
+
+    rec.onresult = (event) => {
+      const last = event.results[event.results.length - 1];
+      if (!last) return;
+      const transcript = last[0].transcript.trim();
+      useOasisStore.getState().setVoiceState(true, transcript);
+      if (last.isFinal) {
+        dispatchVoiceUtterance(transcript);
+      }
+    };
+
+    rec.onerror = () => {
+      this.active = false;
+      useOasisStore.getState().setVoiceState(false, '');
+    };
+
+    rec.onend = () => {
+      if (this.active && continuous) {
+        try {
+          rec.start();
+          return;
+        } catch {
+          // ignore restart error
+        }
+      }
+      this.active = false;
+      useOasisStore.getState().setVoiceState(false);
+    };
+
+    this.recognition = rec;
+    this.active = true;
+    store.setVoiceState(true, 'Listening for reflex or 4D query...');
+    try {
+      rec.start();
+    } catch {
+      // Browser may block if already running
+    }
+    return true;
+  }
+
+  public stop(): void {
+    this.active = false;
+    if (this.recognition) {
+      try {
+        this.recognition.stop();
+      } catch {
+        // ignore
+      }
+      this.recognition = null;
+    }
+    useOasisStore.getState().setVoiceState(false, '');
+  }
+
+  public toggle(continuous = true): void {
+    if (this.active || useOasisStore.getState().voiceListening) {
+      this.stop();
+    } else {
+      this.start(continuous);
+    }
+  }
+}
+
+export const voiceController = new VoiceSessionController();

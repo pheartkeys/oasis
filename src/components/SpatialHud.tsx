@@ -1,0 +1,617 @@
+import React, { useMemo } from 'react';
+import {
+  Award,
+  Briefcase,
+  Compass,
+  Crosshair,
+  Layers,
+  Map as MapIcon,
+  Minus,
+  Plus,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react';
+import { AXIS_META } from '../data/catalog';
+import { LOD_LABELS } from '../core/lod';
+import { useOasisStore } from '../store/oasisStore';
+import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
+
+const AXIS_OPTIONS: AxisKey[] = [
+  'price',
+  'effectiveCost',
+  'rating',
+  'durationHours',
+  'avgTempF',
+  'distanceToCenterMi',
+];
+
+const TRIP_GOALS: TripGoal[] = [
+  'Anniversary',
+  'Culinary',
+  'Digital Detox',
+  'Adventure',
+  'Wellness & Spa',
+  'Nightlife & Energy',
+  'Family Bonding',
+  'Client Hosting',
+];
+
+function sampleAxisAtWorldCoord(
+  worldCoord: number,
+  breakpoints: AxisBreakpoint[],
+  descending: boolean,
+): number | null {
+  if (breakpoints.length === 0) return null;
+  const clamped = Math.max(
+    breakpoints[0].pixelStart,
+    Math.min(breakpoints[breakpoints.length - 1].pixelEnd, worldCoord),
+  );
+  const bp =
+    breakpoints.find((b) => clamped >= b.pixelStart && clamped <= b.pixelEnd) ??
+    breakpoints[breakpoints.length - 1];
+  const span = Math.max(1, bp.pixelEnd - bp.pixelStart);
+  const t = Math.max(0, Math.min(1, (clamped - bp.pixelStart) / span));
+  return descending
+    ? bp.maxValue - t * (bp.maxValue - bp.minValue)
+    : bp.minValue + t * (bp.maxValue - bp.minValue);
+}
+
+export function SpatialHud() {
+  const camera = useOasisStore((s) => s.camera);
+  const viewport = useOasisStore((s) => s.viewport);
+  const lod = useOasisStore((s) => s.lod);
+  const layout = useOasisStore((s) => s.layout);
+  const xAxis = useOasisStore((s) => s.xAxis);
+  const yAxis = useOasisStore((s) => s.yAxis);
+  const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
+  const viewMode = useOasisStore((s) => s.viewMode);
+  const scopedRegion = useOasisStore((s) => s.scopedRegion);
+  const tripConstitution = useOasisStore((s) => s.tripConstitution);
+  const constitutionOpen = useOasisStore((s) => s.constitutionOpen);
+  const minimapOpen = useOasisStore((s) => s.minimapOpen);
+  const guideModeActive = useOasisStore((s) => s.guideModeActive);
+  const notifications = useOasisStore((s) => s.notifications);
+
+  const setXAxis = useOasisStore((s) => s.setXAxis);
+  const setYAxis = useOasisStore((s) => s.setYAxis);
+  const toggleEffectiveCostMode = useOasisStore((s) => s.toggleEffectiveCostMode);
+  const setViewMode = useOasisStore((s) => s.setViewMode);
+  const setScopedRegion = useOasisStore((s) => s.setScopedRegion);
+  const toggleTripGoal = useOasisStore((s) => s.toggleTripGoal);
+  const setTripPace = useOasisStore((s) => s.setTripPace);
+  const setConstitutionOpen = useOasisStore((s) => s.setConstitutionOpen);
+  const setMinimapOpen = useOasisStore((s) => s.setMinimapOpen);
+  const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
+  const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
+  const setGuideCallouts = useOasisStore((s) => s.setGuideCallouts);
+  const clearGuideCallouts = useOasisStore((s) => s.clearGuideCallouts);
+  const dismissNotification = useOasisStore((s) => s.dismissNotification);
+
+  const effectiveXKey: AxisKey = xAxis === 'price' && effectiveCostMode ? 'effectiveCost' : xAxis;
+  const xMeta = AXIS_META[effectiveXKey];
+  const yMeta = AXIS_META[yAxis];
+
+  // Live viewport-clipped X ruler ticks (5 evenly spaced screen positions)
+  const xTicks = useMemo(() => {
+    if (layout.xBreakpoints.length === 0) return [];
+    const positions = [0.1, 0.3, 0.5, 0.7, 0.9];
+    return positions.map((frac) => {
+      const screenX = frac * viewport.width;
+      const worldX = (screenX - camera.x) / camera.scale;
+      const value = sampleAxisAtWorldCoord(worldX, layout.xBreakpoints, false);
+      return {
+        frac,
+        label: value !== null ? xMeta.format(value) : '—',
+      };
+    });
+  }, [camera.scale, camera.x, layout.xBreakpoints, viewport.width, xMeta]);
+
+  // Live viewport-clipped Y ruler ticks (5 evenly spaced vertical screen positions)
+  const yTicks = useMemo(() => {
+    if (layout.yBreakpoints.length === 0) return [];
+    const positions = [0.16, 0.34, 0.52, 0.7, 0.86];
+    return positions.map((frac) => {
+      const screenY = frac * viewport.height;
+      const worldY = (screenY - camera.y) / camera.scale;
+      const value = sampleAxisAtWorldCoord(worldY, layout.yBreakpoints, true);
+      return {
+        frac,
+        label: value !== null ? yMeta.format(value) : '—',
+      };
+    });
+  }, [camera.scale, camera.y, layout.yBreakpoints, viewport.height, yMeta]);
+
+  const handleResetView = () => {
+    setFocusedItem(null);
+    const hero =
+      layout.rectsById['hero-alaskan-glacier-cruise'] ??
+      layout.rectsById['hero-overwater-bungalow'] ??
+      layout.tiles[0]?.items[0];
+    const targetScale = 0.92;
+    const cx = hero ? hero.x + hero.width / 2 : layout.worldWidth / 2;
+    const cy = hero ? hero.y + hero.height / 2 : layout.worldHeight / 2;
+    requestCameraGlide({
+      x: viewport.width / 2 - cx * targetScale,
+      y: viewport.height / 2 - cy * targetScale,
+      scale: targetScale,
+      source: 'human',
+      durationMs: 460,
+    });
+  };
+
+  const handleZoomStep = (factor: number) => {
+    const nextScale = Math.max(0.4, Math.min(4.5, camera.scale * factor));
+    const cx = viewport.width / 2;
+    const cy = viewport.height / 2;
+    const wx = (cx - camera.x) / camera.scale;
+    const wy = (cy - camera.y) / camera.scale;
+    requestCameraGlide({
+      x: cx - wx * nextScale,
+      y: cy - wy * nextScale,
+      scale: nextScale,
+      source: 'human',
+      durationMs: 260,
+    });
+  };
+
+  const handleToggleGuideDemo = () => {
+    if (guideModeActive) {
+      clearGuideCallouts();
+      return;
+    }
+    // Highlight top 2 highest-priority tiles on the canvas in read-only Guide Mode
+    const ranked = Object.values(layout.rectsById)
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, 2);
+
+    if (ranked.length === 0) return;
+
+    setGuideCallouts(
+      ranked.map((r, i) => ({
+        id: `guide-${r.id}`,
+        itemId: r.id,
+        label: i === 0 ? 'Top Goal Match' : 'Best Effective Value',
+        note: r.scoreReasons[0] ?? 'High Trip Constitution Fit',
+        createdAt: Date.now(),
+      })),
+    );
+
+    const first = ranked[0];
+    const cx = first.x + first.width / 2;
+    const cy = first.y + first.height / 2;
+    const targetScale = Math.max(1.15, Math.min(1.65, camera.scale));
+    requestCameraGlide({
+      x: viewport.width / 2 - cx * targetScale,
+      y: viewport.height / 2 - cy * targetScale,
+      scale: targetScale,
+      source: 'ai_mcp',
+      durationMs: 540,
+      arcZoom: true,
+    });
+  };
+
+  // Minimap viewport box math
+  const miniW = 168;
+  const miniH = 110;
+  const worldW = Math.max(1, layout.worldWidth);
+  const worldH = Math.max(1, layout.worldHeight);
+  const vpWorldX = -camera.x / camera.scale;
+  const vpWorldY = -camera.y / camera.scale;
+  const vpWorldW = viewport.width / camera.scale;
+  const vpWorldH = viewport.height / camera.scale;
+
+  const boxLeft = Math.max(0, Math.min(miniW - 12, (vpWorldX / worldW) * miniW));
+  const boxTop = Math.max(0, Math.min(miniH - 10, (vpWorldY / worldH) * miniH));
+  const boxWidth = Math.max(12, Math.min(miniW - boxLeft, (vpWorldW / worldW) * miniW));
+  const boxHeight = Math.max(10, Math.min(miniH - boxTop, (vpWorldH / worldH) * miniH));
+
+  const handleMinimapClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const bounds = e.currentTarget.getBoundingClientRect();
+    const rx = (e.clientX - bounds.left) / bounds.width;
+    const ry = (e.clientY - bounds.top) / bounds.height;
+    const targetWorldX = rx * worldW;
+    const targetWorldY = ry * worldH;
+    requestCameraGlide({
+      x: viewport.width / 2 - targetWorldX * camera.scale,
+      y: viewport.height / 2 - targetWorldY * camera.scale,
+      scale: camera.scale,
+      source: 'human',
+      durationMs: 360,
+    });
+  };
+
+  const viewModes: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
+    { id: 'planning', label: 'Planning', icon: <Compass className="h-3 w-3" /> },
+    { id: 'on_trip', label: 'On-Trip', icon: <MapIcon className="h-3 w-3" /> },
+    { id: 'advisor_pro', label: 'Advisor Pro', icon: <Briefcase className="h-3 w-3" /> },
+  ];
+
+  return (
+    <>
+      {/* TOP-LEFT: Oasis Brand + Mode Switcher + Scoped Region Pill */}
+      <div className="pointer-events-none fixed left-4 top-3.5 z-30 flex flex-wrap items-center gap-2">
+        <div className="pointer-events-auto oasis-glass flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
+          <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.5)]">
+            O
+          </div>
+          <span className="text-sm font-semibold tracking-tight text-white">Oasis</span>
+          <span className="hidden xl:inline text-[10px] font-mono-tabular text-zinc-400 border-l border-white/10 pl-2">
+            {layout.totalItems} tiles · {layout.cols}×{layout.rows} grid
+          </span>
+        </div>
+
+        {/* Mode Switcher */}
+        <div className="pointer-events-auto oasis-glass-subtle flex items-center rounded-full p-0.5">
+          {viewModes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setViewMode(m.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                viewMode === m.id
+                  ? m.id === 'advisor_pro'
+                    ? 'bg-violet-500/85 text-white shadow-sm'
+                    : 'bg-white/15 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {m.icon}
+              <span>{m.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {scopedRegion && (
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-400/45 px-3 py-1 text-[11px] font-medium text-amber-200 backdrop-blur-xl">
+            <span>Scoped: {scopedRegion}</span>
+            <button
+              type="button"
+              aria-label="Clear scoped region"
+              onClick={() => setScopedRegion(null)}
+              className="rounded-full p-0.5 hover:bg-amber-400/25 cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* TOP-RIGHT CLUSTER: LOD Badge, Reset View, Trip Constitution, Guide Mode, Minimap */}
+      <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex flex-col items-end gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+          {/* LOD Tier + Zoom Step Pill */}
+          <div className="oasis-glass flex items-center gap-1 rounded-full px-2 py-1">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => handleZoomStep(0.76)}
+              className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-300 cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <div className="flex items-center gap-1.5 px-1.5">
+              <Layers className="h-3.5 w-3.5 text-amber-300" />
+              <span className="text-[11px] font-semibold text-white">{LOD_LABELS[lod].short}</span>
+              <span className="hidden xl:inline text-[11px] text-zinc-400">
+                {LOD_LABELS[lod].name}
+              </span>
+              <span className="font-mono-tabular text-[10px] text-amber-300/90">
+                {camera.scale.toFixed(2)}×
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => handleZoomStep(1.32)}
+              className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-300 cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+
+          {/* Trip Constitution Trigger */}
+          <button
+            type="button"
+            onClick={() => setConstitutionOpen(!constitutionOpen)}
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              constitutionOpen
+                ? 'border-amber-400/70 text-amber-200'
+                : 'text-zinc-200 hover:text-white'
+            }`}
+          >
+            <Sliders className="h-3.5 w-3.5 text-amber-300" />
+            <span>Trip Goals</span>
+            <span className="rounded-full bg-amber-400/20 px-1.5 text-[10px] font-mono-tabular text-amber-300">
+              {tripConstitution.goals.length}
+            </span>
+          </button>
+
+          {/* Guide Mode Toggle (Skydive/Freefall non-mutating spotlight preview) */}
+          <button
+            type="button"
+            onClick={handleToggleGuideDemo}
+            title="Toggle AI Guide Mode spotlight callouts"
+            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+              guideModeActive
+                ? 'border-amber-400 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.3)]'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <Target className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Guide</span>
+          </button>
+
+          {/* Reset View */}
+          <button
+            type="button"
+            onClick={handleResetView}
+            title="Reset camera view"
+            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Reset</span>
+          </button>
+
+          {/* Toggle Minimap */}
+          <button
+            type="button"
+            onClick={() => setMinimapOpen(!minimapOpen)}
+            aria-label="Toggle density minimap"
+            className={`oasis-glass flex h-8 w-8 items-center justify-center rounded-full transition cursor-pointer ${
+              minimapOpen ? 'text-amber-300 border-amber-400/40' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Collapsible Density Minimap */}
+        {minimapOpen && layout.cols > 0 && (
+          <div className="pointer-events-auto oasis-glass rounded-2xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] text-zinc-400">
+              <span className="font-medium text-zinc-300">Spatial Minimap</span>
+              <span className="font-mono-tabular">
+                {xMeta.shortLabel} × {yMeta.shortLabel}
+              </span>
+            </div>
+            <div
+              onClick={handleMinimapClick}
+              style={{ width: `${miniW}px`, height: `${miniH}px` }}
+              className="relative overflow-hidden rounded-lg bg-zinc-950/90 border border-white/10 cursor-crosshair"
+            >
+              {/* Tile grid lines */}
+              {Array.from({ length: Math.max(0, layout.cols - 1) }).map((_, i) => (
+                <div
+                  key={`c-${i}`}
+                  style={{ left: `${((i + 1) / layout.cols) * 100}%` }}
+                  className="pointer-events-none absolute inset-y-0 w-px bg-white/8"
+                />
+              ))}
+              {Array.from({ length: Math.max(0, layout.rows - 1) }).map((_, i) => (
+                <div
+                  key={`r-${i}`}
+                  style={{ top: `${((i + 1) / layout.rows) * 100}%` }}
+                  className="pointer-events-none absolute inset-x-0 h-px bg-white/8"
+                />
+              ))}
+
+              {/* Density dots for top priority & matched items */}
+              {layout.tiles.map((tile) =>
+                tile.items.slice(0, 3).map((rect) => (
+                  <div
+                    key={rect.id}
+                    style={{
+                      left: `${((rect.x + rect.width / 2) / worldW) * 100}%`,
+                      top: `${((rect.y + rect.height / 2) / worldH) * 100}%`,
+                    }}
+                    className={`pointer-events-none absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                      rect.rank <= 8
+                        ? 'bg-amber-400'
+                        : rect.matchesSearch
+                          ? 'bg-sky-300/65'
+                          : 'bg-zinc-600/40'
+                    }`}
+                  />
+                )),
+              )}
+
+              {/* Active Viewport Rectangle */}
+              <div
+                style={{
+                  left: `${boxLeft}px`,
+                  top: `${boxTop}px`,
+                  width: `${boxWidth}px`,
+                  height: `${boxHeight}px`,
+                }}
+                className="pointer-events-none absolute rounded-[3px] border border-amber-400 bg-amber-400/15 shadow-[0_0_12px_rgba(245,158,11,0.4)]"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Trip Constitution ("Trip Goals") Drawer */}
+        {constitutionOpen && (
+          <div className="pointer-events-auto oasis-glass w-80 rounded-2xl p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  The Trip Constitution
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Select up to 3 goals to re-weight treemap area live.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Trip Constitution"
+                onClick={() => setConstitutionOpen(false)}
+                className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {TRIP_GOALS.map((goal) => {
+                const active = tripConstitution.goals.includes(goal);
+                return (
+                  <button
+                    key={goal}
+                    type="button"
+                    onClick={() => toggleTripGoal(goal)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition border cursor-pointer ${
+                      active
+                        ? 'bg-amber-400/20 border-amber-400 text-amber-200'
+                        : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:border-white/25'
+                    }`}
+                  >
+                    {goal}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1.5 pt-1 border-t border-white/10">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-400">Pace Multiplier</span>
+                <span className="font-mono-tabular font-medium text-amber-300">
+                  {tripConstitution.pace < 35
+                    ? 'Slow / Restorative'
+                    : tripConstitution.pace > 65
+                      ? 'Packed / Bucket-List'
+                      : 'Balanced Flow'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={tripConstitution.pace}
+                onChange={(e) => setTripPace(Number(e.target.value))}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+              <div className="flex justify-between text-[10px] text-zinc-500">
+                <span>Slow &amp; Restorative</span>
+                <span>Packed &amp; Active</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Concierge / Voice / MCP Toast Stack */}
+        {notifications.length > 0 && (
+          <div className="pointer-events-auto flex flex-col gap-1.5 w-80">
+            {notifications.map((n) => (
+              <div
+                key={n.id}
+                className="oasis-glass flex items-start justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                    <Award className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{n.title}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-zinc-300">{n.body}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss notification"
+                  onClick={() => dismissNotification(n.id)}
+                  className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* STICKY LEFT Y-AXIS RULER */}
+      <div className="pointer-events-none fixed left-2 top-16 bottom-20 z-25 flex flex-col items-start justify-between">
+        {/* Swappable Y-Axis Picker */}
+        <div className="pointer-events-auto oasis-glass-subtle rounded-xl px-2 py-1 text-[10px]">
+          <div className="text-[9px] uppercase tracking-wider text-zinc-400">Y-Axis ↑</div>
+          <select
+            aria-label="Select Y axis attribute"
+            value={yAxis}
+            onChange={(e) => setYAxis(e.target.value as AxisKey)}
+            className="bg-transparent text-[11px] font-semibold text-amber-300 focus:outline-none cursor-pointer"
+          >
+            {AXIS_OPTIONS.map((k) => (
+              <option key={k} value={k} className="bg-zinc-900 text-zinc-100">
+                {AXIS_META[k].label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Live Viewport Y Ticks */}
+        <div className="flex flex-1 flex-col justify-evenly py-4">
+          {yTicks.map((tick, idx) => (
+            <div key={idx} className="flex items-center gap-1.5">
+              <div className="h-px w-2 bg-amber-400/60" />
+              <span className="rounded bg-black/70 px-1.5 py-0.5 font-mono-tabular text-[10px] text-zinc-200 backdrop-blur-md border border-white/10">
+                {tick.label}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* STICKY BOTTOM X-AXIS RULER */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-25 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pb-1.5 pt-4">
+        {/* Swappable X-Axis Picker + Effective Cost Toggle */}
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="oasis-glass-subtle flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px]">
+            <span className="uppercase tracking-wider text-zinc-400">X →</span>
+            <select
+              aria-label="Select X axis attribute"
+              value={effectiveXKey}
+              onChange={(e) => setXAxis(e.target.value as AxisKey)}
+              className="bg-transparent text-[11px] font-semibold text-amber-300 focus:outline-none cursor-pointer"
+            >
+              {AXIS_OPTIONS.map((k) => (
+                <option key={k} value={k} className="bg-zinc-900 text-zinc-100">
+                  {AXIS_META[k].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => toggleEffectiveCostMode()}
+            className={`rounded-full px-2.5 py-1 text-[10.5px] font-medium border transition cursor-pointer ${
+              effectiveCostMode
+                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                : 'oasis-glass-subtle text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {effectiveCostMode ? 'Effective Cost: ON' : 'Effective Cost'}
+          </button>
+        </div>
+
+        {/* Live Viewport X Breakpoint Ticks */}
+        <div className="hidden lg:flex items-center gap-8 font-mono-tabular text-[10px] text-zinc-300">
+          {xTicks.map((t, idx) => (
+            <span
+              key={idx}
+              className="rounded bg-black/65 px-1.5 py-0.5 border border-white/10 backdrop-blur-md"
+            >
+              {t.label}
+            </span>
+          ))}
+        </div>
+
+        <div className="hidden 2xl:block text-[10px] text-zinc-400 font-mono-tabular">
+          Drag/Scroll Pan · Ctrl+Wheel Zoom · Esc Step Out
+        </div>
+      </div>
+    </>
+  );
+}

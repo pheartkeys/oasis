@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+out/
+.DS_Store
+*.zip
+*.sqlite*
+secret-storage.key
+oasis-provider-credentials-*.json
+provider-accounts/
+.env*
+tsconfig.tsbuildinfo
