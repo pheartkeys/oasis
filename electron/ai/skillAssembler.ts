@@ -30,6 +30,39 @@ export interface AssembledSkillBundle {
 }
 
 /**
+ * Resolves the `skills/oasis-trip-orchestrator` directory across dev workspaces,
+ * Vitest runs, and packaged macOS/Windows/Linux `Oasis.app` bundles where skills
+ * live outside read-only `app.asar` in `process.resourcesPath`.
+ */
+export function resolveSkillsRoot(
+  explicitRoot?: string,
+  options?: { isPackaged?: boolean; resourcesPath?: string; cwd?: string },
+): string {
+  const resourcesPath =
+    options?.resourcesPath ??
+    (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const cwd = options?.cwd ?? process.cwd();
+  const resourcesCandidate = resourcesPath
+    ? path.join(resourcesPath, 'skills/oasis-trip-orchestrator')
+    : null;
+  const cwdCandidate = path.resolve(cwd, 'skills/oasis-trip-orchestrator');
+
+  if (explicitRoot && fs.existsSync(explicitRoot)) {
+    return explicitRoot;
+  }
+  if (options?.isPackaged && resourcesCandidate && fs.existsSync(resourcesCandidate)) {
+    return resourcesCandidate;
+  }
+  if (fs.existsSync(cwdCandidate)) {
+    return cwdCandidate;
+  }
+  if (resourcesCandidate && fs.existsSync(resourcesCandidate)) {
+    return resourcesCandidate;
+  }
+  return explicitRoot ?? resourcesCandidate ?? cwdCandidate;
+}
+
+/**
  * Dynamically loads `skills/oasis-trip-orchestrator/SKILL.md` and appends ONLY the
  * trait & partner overlay markdown modules matching `tripDna.activeTraits` and
  * `tripDna.partnerOverlays`, leaving inactive modules unloaded.
@@ -37,9 +70,10 @@ export interface AssembledSkillBundle {
  */
 export function assembleOasisSkillPrompt(
   tripDna: TripDnaState,
-  skillsRoot = path.resolve(process.cwd(), 'skills/oasis-trip-orchestrator'),
+  skillsRoot = resolveSkillsRoot(),
   contextSlice: ContextSliceMode = 'full_skill_and_traits',
 ): AssembledSkillBundle {
+  const effectiveSkillsRoot = resolveSkillsRoot(skillsRoot);
   const allOptionalModules = [
     ...Object.values(TRAIT_MODULE_MAP),
     ...Object.values(PARTNER_MODULE_MAP).flat(),
@@ -87,7 +121,7 @@ export function assembleOasisSkillPrompt(
   const sections: string[] = [];
   const loadedModules: string[] = [];
 
-  const corePath = path.join(skillsRoot, 'SKILL.md');
+  const corePath = path.join(effectiveSkillsRoot, 'SKILL.md');
   if (fs.existsSync(corePath)) {
     sections.push(fs.readFileSync(corePath, 'utf8'));
     loadedModules.push('SKILL.md');
@@ -98,7 +132,7 @@ export function assembleOasisSkillPrompt(
     const rel = TRAIT_MODULE_MAP[trait];
     if (rel && !activeTraitFiles.has(rel)) {
       activeTraitFiles.add(rel);
-      const full = path.join(skillsRoot, rel);
+      const full = path.join(effectiveSkillsRoot, rel);
       if (fs.existsSync(full)) {
         sections.push(`\n\n---\n<!-- Loaded Trait Module: ${rel} -->\n\n${fs.readFileSync(full, 'utf8')}`);
         loadedModules.push(rel);
@@ -112,7 +146,7 @@ export function assembleOasisSkillPrompt(
     for (const rel of rels) {
       if (!activePartnerFiles.has(rel)) {
         activePartnerFiles.add(rel);
-        const full = path.join(skillsRoot, rel);
+        const full = path.join(effectiveSkillsRoot, rel);
         if (fs.existsSync(full)) {
           sections.push(
             `\n\n---\n<!-- Loaded Partner Overlay: ${rel} (${overlay.overlayId} / ${overlay.memberTier}) -->\n\n${fs.readFileSync(full, 'utf8')}`,

@@ -590,7 +590,8 @@ export async function attachLane3VadWorklet(): Promise<() => void> {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const ctx = new AudioContext();
-    await ctx.audioWorklet.addModule('/vadWorklet.js');
+    const workletUrl = new URL('./vadWorklet.js', window.location.href).href;
+    await ctx.audioWorklet.addModule(workletUrl);
     const source = ctx.createMediaStreamSource(stream);
     const vadNode = new AudioWorkletNode(ctx, 'oasis-vad-processor');
     vadNode.port.onmessage = (ev: MessageEvent<{ type: string; rms: number }>) => {

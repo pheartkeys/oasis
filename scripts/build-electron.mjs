@@ -13,7 +13,10 @@ await Promise.all([
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    external: ['electron', 'node:sqlite'],
+    banner: {
+      js: "import { createRequire as __oasisCreateRequire } from 'node:module'; globalThis.require = __oasisCreateRequire(import.meta.url);",
+    },
+    external: ['electron', 'node:sqlite', 'bufferutil', 'utf-8-validate'],
     sourcemap: true,
   }),
   build({

@@ -1,4 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { resolveSkillsRoot } from '../../electron/ai/skillAssembler';
 import {
   assertLod3LiveSupplierAllowed,
   runLiveSupplierDiagnostics,
@@ -93,5 +98,76 @@ describe('Phase 5E: Live Supplier Boundaries, macOS Packaging Config & 120s Show
 
     useDirectorStore.getState().cancelOnHumanBargeIn();
     expect(useDirectorStore.getState().playing).toBe(false);
+  });
+
+  it('builds dist-electron/main.mjs with createRequire ESM shim so bundled CJS ws loads without Dynamic require errors, and resolves packaged extraResources skills', () => {
+    const repoRoot = process.cwd();
+    execFileSync(process.execPath, [path.join(repoRoot, 'scripts/build-electron.mjs')], {
+      cwd: repoRoot,
+      stdio: 'pipe',
+    });
+
+    const mainBundlePath = path.join(repoRoot, 'dist-electron/main.mjs');
+    const preloadBundlePath = path.join(repoRoot, 'dist-electron/preload.cjs');
+    expect(fs.existsSync(mainBundlePath)).toBe(true);
+    expect(fs.existsSync(preloadBundlePath)).toBe(true);
+
+    const mainSrc = fs.readFileSync(mainBundlePath, 'utf8');
+    expect(mainSrc).toContain("import { createRequire as __oasisCreateRequire } from 'node:module'");
+    expect(mainSrc).toContain('globalThis.require = __oasisCreateRequire(import.meta.url)');
+
+    // Execute an isolated ESM bundle of OasisWsRelayServer (which bundles `ws`) built with the same shim
+    // under Node's native ESM loader to prove `Dynamic require of "events"` cannot regress.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oasis-esm-ws-check-'));
+    try {
+      const wsBundle = path.join(tmpDir, 'ws-smoke.mjs');
+      execFileSync(
+        process.execPath,
+        [
+          '-e',
+          `import('esbuild').then(({ build }) => build({
+            entryPoints: ['electron/multiplayer/wsRelayServer.ts'],
+            outfile: ${JSON.stringify(wsBundle)},
+            bundle: true,
+            platform: 'node',
+            format: 'esm',
+            target: 'node22',
+            banner: { js: "import { createRequire as __oasisCreateRequire } from 'node:module'; globalThis.require = __oasisCreateRequire(import.meta.url);" },
+            external: ['bufferutil', 'utf-8-validate'],
+          }))`,
+        ],
+        { cwd: repoRoot, stdio: 'pipe' },
+      );
+
+      const smokeOut = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `const mod = await import(${JSON.stringify(`file://${wsBundle}`)});
+           const relay = new mod.OasisWsRelayServer();
+           const info = await relay.start(0);
+           await relay.stop();
+           console.log('WS_ESM_OK:' + info.port);`,
+        ],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(smokeOut).toContain('WS_ESM_OK:');
+
+      // Verify packaged extraResources resolution when cwd has no skills directory
+      const fakeResources = path.join(tmpDir, 'Resources');
+      const packagedSkills = path.join(fakeResources, 'skills/oasis-trip-orchestrator');
+      fs.mkdirSync(packagedSkills, { recursive: true });
+      fs.writeFileSync(path.join(packagedSkills, 'SKILL.md'), '# Oasis Packaged Skill');
+
+      const resolved = resolveSkillsRoot(undefined, {
+        isPackaged: true,
+        resourcesPath: fakeResources,
+        cwd: tmpDir,
+      });
+      expect(resolved).toBe(packagedSkills);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

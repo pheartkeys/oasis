@@ -10,6 +10,7 @@ import { detectAllDrivers } from './ai/drivers';
 import { runLiveByosHealthCheck } from './ai/liveHealthCheck';
 import { OasisPipelineRouter, type PipelineRole } from './ai/pipelineRouter';
 import { OasisSecretVault } from './ai/secretStorage';
+import { resolveSkillsRoot } from './ai/skillAssembler';
 import type { PoolStrategy } from './ai/accountPool';
 import { DuffelV2Adapter } from './travel/duffelAdapter';
 import { runLiveSupplierDiagnostics } from './travel/liveSupplierBridge';
@@ -41,9 +42,12 @@ const pendingMcpCalls = new Map<
 >();
 
 function getSkillsRoot(): string {
-  const cwdCandidate = path.resolve(process.cwd(), 'skills/oasis-trip-orchestrator');
-  if (fs.existsSync(cwdCandidate)) return cwdCandidate;
-  return path.resolve(__dirname, '../skills/oasis-trip-orchestrator');
+  const fallbackSibling = path.resolve(__dirname, '../skills/oasis-trip-orchestrator');
+  return resolveSkillsRoot(fs.existsSync(fallbackSibling) ? fallbackSibling : undefined, {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    cwd: process.cwd(),
+  });
 }
 
 function listFilesRecursive(root: string, prefix = ''): string[] {
@@ -289,6 +293,18 @@ function createWindow(): void {
     Menu.setApplicationMenu(appMenu);
   }
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (process.env.OASIS_SMOKE_TEST === '1') {
+      console.log('[OASIS_SMOKE] renderer_did_finish_load');
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.error(
+      `[Oasis] Renderer failed to load (${errorCode}): ${errorDescription} [${validatedURL}]`,
+    );
+  });
+
   const devUrl = process.env.ELECTRON_START_URL;
   if (devUrl) {
     mainWindow.loadURL(devUrl);
@@ -305,9 +321,14 @@ app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
   const dbPath = path.join(userDataDir, 'oasis-v1.sqlite');
   sqliteStore = new OasisSqliteStore(dbPath);
+  const skillsRoot = getSkillsRoot();
+  if (process.env.OASIS_SMOKE_TEST === '1') {
+    console.log(`[OASIS_SMOKE] sqlite_ready=${dbPath}`);
+    console.log(`[OASIS_SMOKE] skills_root=${skillsRoot} exists=${fs.existsSync(path.join(skillsRoot, 'SKILL.md'))}`);
+  }
   const accountStore = new ProviderAccountStore(userDataDir);
   const secretVault = new OasisSecretVault(userDataDir, safeStorage);
-  const pipelineRouter = new OasisPipelineRouter(accountStore, secretVault, getSkillsRoot());
+  const pipelineRouter = new OasisPipelineRouter(accountStore, secretVault, skillsRoot);
   registerIpcHandlers(sqliteStore, accountStore, secretVault, pipelineRouter);
 
   mcpServer = new OasisMcpServer((tool, args) => forwardToolToRenderer(tool, args));
