@@ -14,11 +14,14 @@ import { useOasisStore } from '../store/oasisStore';
 import {
   computeGentleFrameNudge,
   computeMaxGridScale,
+  evaluateMonotonicStepFrame,
   resolveCameraLodStage,
   resolveCardLodStage,
   stageRank,
   stepElasticZoomDetent,
   type LodStage,
+  type MonotonicStepDirection,
+  type MonotonicStepPlan,
 } from '../utils/lod';
 import type { CameraState, LayoutRect, TravelItem, TreemapLayoutResult } from '../types/oasis';
 import { canViewAdvisorBackstage } from '../services/advisorPartition';
@@ -226,6 +229,8 @@ export function SpatialCanvas() {
     to: CameraState;
     arcZoom: boolean;
     source: 'human' | 'voice' | 'ai_mcp' | 'background';
+    stepDirection: MonotonicStepDirection;
+    stepPlan?: MonotonicStepPlan;
   } | null>(null);
 
   const rafRef = useRef<number | null>(null);
@@ -362,6 +367,13 @@ export function SpatialCanvas() {
    */
   const syncSemanticStageAndFocalPromotion = useCallback(
     (cur: CameraState) => {
+      // During a monotonic LOD +/- button step glide, the tick loop strictly owns
+      // lodStage and committedScale so intermediate frames never flash opposite directions.
+      const activeGlide = glideAnimRef.current;
+      if (activeGlide?.active && activeGlide.stepDirection !== 0) {
+        return;
+      }
+
       syncDynamicGridCap(cur, false);
       const st = useOasisStore.getState();
       const prevStage = lodStageRef.current;
@@ -501,26 +513,71 @@ export function SpatialCanvas() {
       g.source,
       'CAMERA_GLIDE',
       () => {
+        // Invariant 1: Cancel active momentum, commit timers, and settle nudges immediately before reading startScale
         velocityRef.current = { vx: 0, vy: 0 };
+        if (commitTimerRef.current !== null) {
+          window.clearTimeout(commitTimerRef.current);
+          commitTimerRef.current = null;
+        }
+        if (settleNudgeTimerRef.current !== null) {
+          window.clearTimeout(settleNudgeTimerRef.current);
+          settleNudgeTimerRef.current = null;
+        }
+
+        const startCam = { ...cameraRef.current };
+        const clampedTargetScale = Math.max(MIN_SCALE, Math.min(maxGridScaleRef.current, g.scale));
+        const stepDirection: MonotonicStepDirection = g.stepDirection ?? 0;
+
+        // Invariant 2: Never mutate committedScale ahead of camera.scale on frame 0;
+        // anchor committedScale to startCam.scale only if it drifted while idle.
+        if (stepDirection !== 0 && Math.abs(committedScaleRef.current - startCam.scale) > 0.002) {
+          committedScaleRef.current = startCam.scale;
+          setCommittedScale(startCam.scale);
+          applyGpuTransform(startCam);
+        }
+
+        const startStage = g.startStage ?? lodStageRef.current;
+        const targetStage =
+          g.targetStage ??
+          (clampedTargetScale >= maxGridScaleRef.current * 0.92
+            ? 'LOD 2B'
+            : resolveCameraLodStage(clampedTargetScale, startStage));
+
+        const stepPlan: MonotonicStepPlan | undefined =
+          stepDirection !== 0
+            ? {
+                direction: stepDirection,
+                startScale: startCam.scale,
+                startStage,
+                startRank: Math.min(3, stageRank(startStage)),
+                targetScale: clampedTargetScale,
+                targetStage,
+                targetRank: Math.min(3, stageRank(targetStage)),
+                action: 'grid_glide',
+              }
+            : undefined;
+
         focalScreenRef.current = { x: viewport.width / 2, y: viewport.height / 2 };
         glideAnimRef.current = {
           active: true,
           startTime: performance.now(),
           duration: g.durationMs ?? 500,
-          from: { ...cameraRef.current },
+          from: startCam,
           to: {
             x: g.x,
             y: g.y,
-            scale: Math.max(MIN_SCALE, Math.min(maxGridScaleRef.current, g.scale)),
+            scale: clampedTargetScale,
           },
           arcZoom: Boolean(g.arcZoom),
           source: g.source,
+          stepDirection,
+          stepPlan,
         };
       },
       g,
     );
     clearPendingGlide();
-  }, [pendingGlide, clearPendingGlide, viewport.height, viewport.width]);
+  }, [pendingGlide, applyGpuTransform, clearPendingGlide, setCommittedScale, viewport.height, viewport.width]);
 
   // Main 60-120fps physics loop: smooth momentum inertia & curved camera glides
   useEffect(() => {
@@ -534,26 +591,57 @@ export function SpatialCanvas() {
         const anim = glideAnimRef.current;
         const tRaw = Math.min(1, (now - anim.startTime) / anim.duration);
         const ease = 1 - Math.pow(1 - tRaw, 3);
-        let scale = anim.from.scale + (anim.to.scale - anim.from.scale) * ease;
-        if (anim.arcZoom) {
-          const arcDip = Math.sin(tRaw * Math.PI) * 0.2;
-          scale = Math.max(MIN_SCALE, scale * (1 - arcDip));
-        }
 
-        cameraRef.current = {
-          x: anim.from.x + (anim.to.x - anim.from.x) * ease,
-          y: anim.from.y + (anim.to.y - anim.from.y) * ease,
-          scale,
-        };
-        applyGpuTransform(cameraRef.current);
-        dirty = true;
+        if (anim.stepDirection !== 0 && anim.stepPlan) {
+          // Invariants 2 & 3: Monotonic scale & LOD latch; commit committedScale atomically only at landing (tRaw >= 1)
+          const frame = evaluateMonotonicStepFrame({
+            plan: anim.stepPlan,
+            t: tRaw,
+            maxGridScale: maxGridScaleRef.current,
+          });
+          cameraRef.current = {
+            x: anim.from.x + (anim.to.x - anim.from.x) * ease,
+            y: anim.from.y + (anim.to.y - anim.from.y) * ease,
+            scale: frame.scale,
+          };
+          if (frame.lodStage !== lodStageRef.current) {
+            lodStageRef.current = frame.lodStage;
+            setLodStage(frame.lodStage);
+          }
+          if (frame.shouldCommitScale) {
+            cameraRef.current = { ...anim.to, scale: frame.scale };
+            committedScaleRef.current = frame.committedScale;
+            setCommittedScale(frame.committedScale);
+            setCamera({ ...cameraRef.current });
+            applyGpuTransform(cameraRef.current);
+            glideAnimRef.current = null;
+            commandBus.setActiveGlide(null);
+          } else {
+            applyGpuTransform(cameraRef.current);
+          }
+          dirty = true;
+        } else {
+          let scale = anim.from.scale + (anim.to.scale - anim.from.scale) * ease;
+          if (anim.arcZoom) {
+            const arcDip = Math.sin(tRaw * Math.PI) * 0.2;
+            scale = Math.max(MIN_SCALE, scale * (1 - arcDip));
+          }
 
-        if (tRaw >= 1) {
-          cameraRef.current = { ...anim.to };
+          cameraRef.current = {
+            x: anim.from.x + (anim.to.x - anim.from.x) * ease,
+            y: anim.from.y + (anim.to.y - anim.from.y) * ease,
+            scale,
+          };
           applyGpuTransform(cameraRef.current);
-          glideAnimRef.current = null;
-          commandBus.setActiveGlide(null);
-          scheduleCommittedScaleSettle(true);
+          dirty = true;
+
+          if (tRaw >= 1) {
+            cameraRef.current = { ...anim.to };
+            applyGpuTransform(cameraRef.current);
+            glideAnimRef.current = null;
+            commandBus.setActiveGlide(null);
+            scheduleCommittedScaleSettle(true);
+          }
         }
       } else if (!dragRef.current.active) {
         const { vx, vy } = velocityRef.current;

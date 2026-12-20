@@ -47,6 +47,17 @@ export interface TelemetryEventRecord {
   createdAt: number;
 }
 
+export interface TripWorkspaceRecord {
+  tripId: string;
+  userId: string;
+  title: string;
+  destination: string;
+  dates: string;
+  roomId: string;
+  snapshot: Record<string, unknown>;
+  updatedAt: number;
+}
+
 export class OasisSqliteStore {
   private readonly db: DatabaseSync;
   public readonly dbPath: string;
@@ -149,6 +160,19 @@ export class OasisSqliteStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_telemetry_events_type_time ON telemetry_events(event_type, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS trip_workspaces (
+        trip_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        dates TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_trip_workspaces_user ON trip_workspaces(user_id, updated_at DESC);
     `);
   }
 
@@ -483,6 +507,73 @@ export class OasisSqliteStore {
       payload: JSON.parse(String(r.payload_json)),
       createdAt: Number(r.created_at),
     }));
+  }
+
+  public upsertTripWorkspace(ws: TripWorkspaceRecord): void {
+    this.db
+      .prepare(`
+        INSERT INTO trip_workspaces (trip_id, user_id, title, destination, dates, room_id, snapshot_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(trip_id) DO UPDATE SET
+          user_id = excluded.user_id,
+          title = excluded.title,
+          destination = excluded.destination,
+          dates = excluded.dates,
+          room_id = excluded.room_id,
+          snapshot_json = excluded.snapshot_json,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        ws.tripId,
+        ws.userId,
+        ws.title,
+        ws.destination,
+        ws.dates,
+        ws.roomId,
+        JSON.stringify(ws.snapshot),
+        ws.updatedAt || Date.now(),
+      );
+  }
+
+  public getTripWorkspace(tripId: string): TripWorkspaceRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM trip_workspaces WHERE trip_id = ? LIMIT 1')
+      .get(tripId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      tripId: String(row.trip_id),
+      userId: String(row.user_id),
+      title: String(row.title),
+      destination: String(row.destination),
+      dates: String(row.dates),
+      roomId: String(row.room_id),
+      snapshot: JSON.parse(String(row.snapshot_json)),
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  public listTripWorkspaces(userId?: string): TripWorkspaceRecord[] {
+    const rows = userId
+      ? (this.db
+          .prepare('SELECT * FROM trip_workspaces WHERE user_id = ? ORDER BY updated_at DESC')
+          .all(userId) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM trip_workspaces ORDER BY updated_at DESC')
+          .all() as Array<Record<string, unknown>>);
+    return rows.map((row) => ({
+      tripId: String(row.trip_id),
+      userId: String(row.user_id),
+      title: String(row.title),
+      destination: String(row.destination),
+      dates: String(row.dates),
+      roomId: String(row.room_id),
+      snapshot: JSON.parse(String(row.snapshot_json)),
+      updatedAt: Number(row.updated_at),
+    }));
+  }
+
+  public deleteTripWorkspace(tripId: string): void {
+    this.db.prepare('DELETE FROM trip_workspaces WHERE trip_id = ?').run(tripId);
   }
 
   public close(): void {

@@ -21,6 +21,7 @@ import type {
   PersistedTravelerProfile,
   PersistedTripRoomRecord,
   PersistedTripSegmentRecord,
+  PersistedTripWorkspaceRecord,
   TripDnaState,
 } from '../src/types/oasis';
 
@@ -138,6 +139,17 @@ function registerIpcHandlers(
   ipcMain.handle('oasis:db:listTelemetry', (_e, limit?: number) =>
     db.listTelemetryEvents(limit ?? 200),
   );
+  ipcMain.handle('oasis:db:listWorkspaces', (_e, userId?: string) =>
+    db.listTripWorkspaces(userId),
+  );
+  ipcMain.handle('oasis:db:upsertWorkspace', (_e, ws: PersistedTripWorkspaceRecord) => {
+    db.upsertTripWorkspace(ws);
+    return { ok: true };
+  });
+  ipcMain.handle('oasis:db:deleteWorkspace', (_e, tripId: string) => {
+    db.deleteTripWorkspace(tripId);
+    return { ok: true };
+  });
 
   // Phase 2B BYOS AI Harness IPC channels
   ipcMain.handle('oasis:ai:detectDrivers', () => detectAllDrivers());

@@ -743,3 +743,234 @@ export function stepElasticZoomDetent(input: ElasticDetentStepInput): ElasticDet
     detentLabel: null,
   };
 }
+
+export type MonotonicStepDirection = -1 | 0 | 1;
+
+export interface MonotonicStepPlan {
+  direction: -1 | 1;
+  startScale: number;
+  startStage: LodStage;
+  startRank: number;
+  targetScale: number;
+  targetStage: LodStage;
+  targetRank: number;
+  action: 'grid_glide' | 'enter_compare' | 'enter_focus_3' | 'enter_focus_4' | 'exit_to_focus_3' | 'exit_to_grid_cap';
+}
+
+const GRID_STAGE_TARGETS: ReadonlyArray<{ stage: LodStage; rank: number; scale: number }> = [
+  { stage: 'LOD 0', rank: 0, scale: 0.65 },
+  { stage: 'LOD 1', rank: 1, scale: 1.05 },
+  { stage: 'LOD 2A', rank: 2, scale: 1.55 },
+  { stage: 'LOD 2B', rank: 3, scale: 2.05 },
+];
+
+/**
+ * Computes a strictly monotonic zoom/LOD step target for HUD `-` (`-1`) and `+` (`+1`) buttons.
+ * Guarantees:
+ * - Clicking `-` from level X strictly targets `< X` (never `> X`).
+ * - Clicking `+` from level X strictly targets `> X` (never `< X`).
+ */
+export function computeMonotonicStepTarget(params: {
+  direction: -1 | 1;
+  startScale: number;
+  startStage: LodStage;
+  maxGridScale: number;
+  minScale?: number;
+  focusedItemId: string | null;
+  focusedLod: 3 | 4 | null;
+  compareOverlayOpen: boolean;
+  compareTrayCount: number;
+}): MonotonicStepPlan {
+  const {
+    direction,
+    startScale,
+    startStage,
+    maxGridScale,
+    focusedItemId,
+    focusedLod,
+    compareOverlayOpen,
+    compareTrayCount,
+  } = params;
+  const minScale = params.minScale ?? 0.4;
+  const safeMax = Math.max(minScale + 0.1, maxGridScale);
+  const startRank = stageRank(startStage);
+
+  if (direction === -1) {
+    if (focusedItemId && focusedLod === 4) {
+      return {
+        direction: -1,
+        startScale,
+        startStage: 'LOD 4',
+        startRank: 5,
+        targetScale: safeMax,
+        targetStage: 'LOD 3',
+        targetRank: 4,
+        action: 'exit_to_focus_3',
+      };
+    }
+    if (focusedItemId || compareOverlayOpen) {
+      return {
+        direction: -1,
+        startScale,
+        startStage: 'LOD 3',
+        startRank: 4,
+        targetScale: safeMax,
+        targetStage: 'LOD 2B',
+        targetRank: 3,
+        action: 'exit_to_grid_cap',
+      };
+    }
+
+    // Step strictly down by 1 grid LOD tier (or factor if already at LOD 0)
+    const nextRank = Math.max(0, Math.min(3, startRank) - 1);
+    const desired = GRID_STAGE_TARGETS[nextRank];
+    const cappedDesired = Math.min(safeMax, desired.scale);
+    const rawTarget =
+      startRank === 0
+        ? Math.max(minScale, startScale * 0.78)
+        : Math.max(minScale, Math.min(startScale - 0.06, cappedDesired));
+    const targetScale = Number(Math.max(minScale, Math.min(startScale, rawTarget)).toFixed(4));
+    const targetStage = LOD_STAGE_ORDER[nextRank];
+
+    return {
+      direction: -1,
+      startScale,
+      startStage,
+      startRank,
+      targetScale,
+      targetStage,
+      targetRank: nextRank,
+      action: 'grid_glide',
+    };
+  }
+
+  // direction === +1
+  if (focusedItemId && focusedLod === 3) {
+    return {
+      direction: 1,
+      startScale,
+      startStage: 'LOD 3',
+      startRank: 4,
+      targetScale: safeMax,
+      targetStage: 'LOD 4',
+      targetRank: 5,
+      action: 'enter_focus_4',
+    };
+  }
+  if (focusedItemId && focusedLod === 4) {
+    return {
+      direction: 1,
+      startScale,
+      startStage: 'LOD 4',
+      startRank: 5,
+      targetScale: safeMax,
+      targetStage: 'LOD 4',
+      targetRank: 5,
+      action: 'enter_focus_4',
+    };
+  }
+  if (compareOverlayOpen) {
+    return {
+      direction: 1,
+      startScale,
+      startStage: 'LOD 3',
+      startRank: 4,
+      targetScale: safeMax,
+      targetStage: 'LOD 3',
+      targetRank: 4,
+      action: 'enter_compare',
+    };
+  }
+
+  // At LOD 2B or resting on grid cap -> promote cleanly into Compare (2-3) or Focus (LOD 3)
+  if (startRank >= 3 || startScale >= safeMax - 0.025) {
+    return {
+      direction: 1,
+      startScale,
+      startStage,
+      startRank,
+      targetScale: safeMax,
+      targetStage: 'LOD 3',
+      targetRank: 4,
+      action: compareTrayCount >= 2 ? 'enter_compare' : 'enter_focus_3',
+    };
+  }
+
+  // Step strictly up by 1 grid LOD tier within [startScale, safeMax]
+  const nextRank = Math.min(3, startRank + 1);
+  const desired = GRID_STAGE_TARGETS[nextRank];
+  const rawTarget = Math.min(safeMax, Math.max(startScale + 0.06, desired.scale));
+  const targetScale = Number(Math.max(startScale, Math.min(safeMax, rawTarget)).toFixed(4));
+  const targetStage = targetScale >= safeMax - 0.015 ? 'LOD 2B' : LOD_STAGE_ORDER[nextRank];
+
+  return {
+    direction: 1,
+    startScale,
+    startStage,
+    startRank,
+    targetScale,
+    targetStage,
+    targetRank: stageRank(targetStage),
+    action: 'grid_glide',
+  };
+}
+
+export interface MonotonicStepFrameOutput {
+  scale: number;
+  committedScale: number;
+  gpuDeltaScale: number;
+  lodStage: LodStage;
+  lodRank: number;
+  shouldCommitScale: boolean;
+}
+
+/**
+ * Evaluates a single animation frame `t in [0, 1]` of a monotonic LOD step transition.
+ * Enforces all 3 hard anti-flash invariants:
+ * 1. `committedScale` stays pinned at `startScale` for `t < 1` so `camera.scale / committedScale`
+ *    never inverts (>1 on `-` or <1 on `+`), committing atomically at `t >= 1`.
+ * 2. Scale is strictly monotonic (`Math.min(startScale, raw)` on `-`, `Math.max(startScale, raw)` on `+`).
+ * 3. Displayed LOD rank is monotonically latched (`Math.min(startRank, rawRank)` on `-`,
+ *    `Math.max(startRank, rawRank)` on `+`) so hysteresis or focal clamping never flashes opposite.
+ */
+export function evaluateMonotonicStepFrame(params: {
+  plan: MonotonicStepPlan;
+  t: number; // 0..1
+  maxGridScale: number;
+}): MonotonicStepFrameOutput {
+  const { plan, maxGridScale } = params;
+  const t = Math.max(0, Math.min(1, params.t));
+  const ease = 1 - Math.pow(1 - t, 3);
+
+  const rawScale = plan.startScale + (plan.targetScale - plan.startScale) * ease;
+  const monotonicScale =
+    plan.direction === -1
+      ? Math.min(plan.startScale, Math.max(plan.targetScale, rawScale))
+      : Math.max(plan.startScale, Math.min(plan.targetScale, rawScale));
+
+  const landed = t >= 1;
+  const finalScale = landed ? plan.targetScale : monotonicScale;
+  const committedScale = landed ? plan.targetScale : plan.startScale;
+  const gpuDeltaScale = finalScale / Math.max(0.01, committedScale);
+
+  // Resolve LOD stage with monotonic direction latch
+  let rawStage = resolveCameraLodStage(finalScale, plan.startStage);
+  if (finalScale >= maxGridScale * 0.92 && plan.direction === 1) {
+    rawStage = 'LOD 2B';
+  }
+  const rawRank = Math.min(3, stageRank(rawStage));
+  const clampedRank = landed
+    ? plan.targetRank
+    : plan.direction === -1
+      ? Math.max(plan.targetRank, Math.min(plan.startRank, rawRank))
+      : Math.min(plan.targetRank, Math.max(plan.startRank, rawRank));
+
+  return {
+    scale: Number(finalScale.toFixed(4)),
+    committedScale: Number(committedScale.toFixed(4)),
+    gpuDeltaScale: Number(gpuDeltaScale.toFixed(4)),
+    lodStage: LOD_STAGE_ORDER[clampedRank],
+    lodRank: clampedRank,
+    shouldCommitScale: landed,
+  };
+}

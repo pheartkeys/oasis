@@ -77,6 +77,10 @@ export interface CameraTargetGlide {
   source: 'human' | 'voice' | 'ai_mcp' | 'background';
   durationMs?: number;
   arcZoom?: boolean;
+  /** Monotonic direction latch for LOD +/- buttons (-1 zoom out, +1 zoom in, 0 unconstrained) */
+  stepDirection?: -1 | 0 | 1;
+  startStage?: LodStage;
+  targetStage?: LodStage;
   nonce: number;
 }
 
@@ -270,6 +274,32 @@ interface OasisStoreState {
   importSocialItem: (url: string, label?: string) => TravelItem;
   pushNotification: (n: Omit<ConciergeNotification, 'id' | 'timestamp'>) => void;
   dismissNotification: (id: string) => void;
+  /** Atomically swaps the entire isolated per-trip grid state in <16ms with zero cross-trip bleed */
+  hydrateTripGridState: (snapshot: {
+    roomId: string;
+    items: TravelItem[];
+    layout?: TreemapLayoutResult;
+    camera: CameraState;
+    committedScale: number;
+    xAxis: AxisKey;
+    yAxis: AxisKey;
+    effectiveCostMode: boolean;
+    searchQuery: string;
+    parsedIntent: ParsedSearchIntent | null;
+    searchMode: SearchMode;
+    scopedRegion: string | null;
+    eliminationState: EliminationEngineState;
+    userWeightNudges: Record<SalienceDimensionKey, number>;
+    tripConstitution: TripConstitution;
+    tripDna: TripDnaState;
+    tripDock: TripDockSegment[];
+    focusedItemId: string | null;
+    focusedLod: 3 | 4 | null;
+    compareTrayIds: string[];
+    compareItemIds: string[];
+    compareOverlayOpen: boolean;
+    viewMode?: ViewMode;
+  }) => void;
 }
 
 const INITIAL_CONSTITUTION: TripConstitution = {
@@ -1668,6 +1698,88 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
     set((state) => ({
       notifications: state.notifications.filter((n) => n.id !== id),
     })),
+
+  hydrateTripGridState: (snap) =>
+    set((state) => {
+      const eliminatedSet = new Set(snap.eliminationState.sessionEliminatedIds);
+      const nextLayout =
+        snap.layout ??
+        buildSpatialTreemapLayout({
+          requestId: state.layoutRequestId + 1,
+          items: snap.items.filter((it) => !eliminatedSet.has(it.id)),
+          xAxis: snap.xAxis,
+          yAxis: snap.yAxis,
+          effectiveCostMode: snap.effectiveCostMode,
+          searchMode: snap.searchMode,
+          parsedIntent: snap.parsedIntent,
+          constitution: snap.tripConstitution,
+          scopedRegion: snap.scopedRegion,
+          canvasScope: state.canvasScope,
+          saliencePolicy: state.saliencePolicy,
+        });
+
+      const nextPolicy = compileSaliencePolicy({
+        tripDna: snap.tripDna,
+        constitution: snap.tripConstitution,
+        loyaltyWallet: state.loyaltyWallet,
+        tripDock: snap.tripDock,
+        emaTendencies: state.emaTendencies,
+        userWeightNudges: snap.userWeightNudges,
+      });
+
+      const nextMaxGrid = computeMaxGridScale(
+        state.viewport.width,
+        state.viewport.height,
+        {
+          x: (state.viewport.width / 2 - snap.camera.x) / Math.max(0.01, snap.camera.scale),
+          y: (state.viewport.height / 2 - snap.camera.y) / Math.max(0.01, snap.camera.scale),
+        },
+        nextLayout.rectsById,
+      );
+
+      return {
+        roomId: snap.roomId,
+        items: snap.items,
+        layout: nextLayout,
+        layoutRequestId: nextLayout.requestId,
+        camera: { ...snap.camera },
+        committedScale: snap.committedScale,
+        maxGridScale: nextMaxGrid,
+        xAxis: snap.xAxis,
+        yAxis: snap.yAxis,
+        effectiveCostMode: snap.effectiveCostMode,
+        searchQuery: snap.searchQuery,
+        parsedIntent: snap.parsedIntent,
+        searchMode: snap.searchMode,
+        scopedRegion: snap.scopedRegion,
+        eliminationState: {
+          sessionEliminatedIds: [...snap.eliminationState.sessionEliminatedIds],
+          history: [...(snap.eliminationState.history ?? [])],
+          activeToastId: null,
+        },
+        userWeightNudges: { ...snap.userWeightNudges },
+        tripConstitution: {
+          goals: [...snap.tripConstitution.goals],
+          pace: snap.tripConstitution.pace,
+        },
+        tripDna: {
+          ...snap.tripDna,
+          activeTraits: [...snap.tripDna.activeTraits],
+          partnerOverlays: [...(snap.tripDna.partnerOverlays ?? [])],
+        },
+        tripDock: [...snap.tripDock],
+        focusedItemId: snap.focusedItemId,
+        focusedLod: snap.focusedLod,
+        compareTrayIds: [...snap.compareTrayIds],
+        compareItemIds: [...snap.compareItemIds],
+        compareOverlayOpen: snap.compareOverlayOpen,
+        viewMode: snap.viewMode ?? state.viewMode,
+        saliencePolicy: nextPolicy,
+        salienceRevision: state.salienceRevision + 1,
+        pendingGlide: null,
+        lastSearchHaulCount: snap.items.length,
+      };
+    }),
 }));
 
 export { parse4DSearchIntent };

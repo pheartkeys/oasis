@@ -4,6 +4,7 @@ import type {
   PersistedTravelerProfile,
   PersistedTripRoomRecord,
   PersistedTripSegmentRecord,
+  PersistedTripWorkspaceRecord,
   TripDnaState,
 } from '../src/types/oasis';
 
@@ -22,6 +23,10 @@ const desktopBridge: OasisDesktopBridge = {
       ipcRenderer.invoke('oasis:db:upsertProfile', profile),
     appendTelemetry: (event) => ipcRenderer.invoke('oasis:db:appendTelemetry', event),
     listTelemetry: (limit?: number) => ipcRenderer.invoke('oasis:db:listTelemetry', limit),
+    listWorkspaces: (userId?: string) => ipcRenderer.invoke('oasis:db:listWorkspaces', userId),
+    upsertWorkspace: (ws: PersistedTripWorkspaceRecord) =>
+      ipcRenderer.invoke('oasis:db:upsertWorkspace', ws),
+    deleteWorkspace: (tripId: string) => ipcRenderer.invoke('oasis:db:deleteWorkspace', tripId),
   },
   skills: {
     listFiles: () => ipcRenderer.invoke('oasis:skills:listFiles'),

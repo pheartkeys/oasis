@@ -5,28 +5,37 @@ import {
   BarChart3,
   Bot,
   Briefcase,
+  ChevronDown,
   Clapperboard,
   Compass,
+  Copy,
   Cpu,
   Crosshair,
+  FolderPlus,
   Layers,
   Map as MapIcon,
   MessageSquare,
   Minus,
+  Pencil,
   PhoneCall,
   Plus,
   RotateCcw,
   Sliders,
   Sparkles,
   Target,
+  Trash2,
+  Undo2,
+  UserCheck,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { commandBus } from '../core/commandBus';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
+import { getArchetypeProfile, listAllArchetypes } from '../intelligence/archetypeRegistry';
 import { attentionGovernor } from '../intelligence/attentionGovernor';
 import { formatMinutesAsClock } from '../services/onTripEngine';
-import { LOD_STAGE_META } from '../utils/lod';
+import { computeMonotonicStepTarget, LOD_STAGE_META } from '../utils/lod';
 import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
 import { useScoutBotStore } from '../services/scoutBotService';
@@ -35,6 +44,7 @@ import { useDirectorStore } from '../demo/directorChoreographer';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 import type { ParticipantRole } from '../multiplayer/roomSync';
 import { VoiceHuddleBar } from './VoiceHuddleBar';
 import type { AxisBreakpoint, AxisKey, TripGoal, ViewMode } from '../types/oasis';
@@ -119,6 +129,43 @@ export function SpatialHud() {
   const pushNotification = useOasisStore((s) => s.pushNotification);
   const layout = useOasisStore((s) => s.layout);
   const [salienceOpen, setSalienceOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [tripMenuOpen, setTripMenuOpen] = useState(false);
+  const [intelMenuOpen, setIntelMenuOpen] = useState(false);
+  const [editingTripId, setEditingTripId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+
+  const users = useWorkspaceStore((s) => s.users);
+  const activeUserId = useWorkspaceStore((s) => s.activeUserId);
+  const activeArchetype = useWorkspaceStore((s) => s.activeArchetype);
+  const activeTripId = useWorkspaceStore((s) => s.activeTripId);
+  const workspacesByTripId = useWorkspaceStore((s) => s.workspacesByTripId);
+  const deletedTripUndo = useWorkspaceStore((s) => s.deletedTripUndo);
+  const switchUser = useWorkspaceStore((s) => s.switchUser);
+  const setActiveArchetype = useWorkspaceStore((s) => s.setActiveArchetype);
+  const setArchetypeConsoleOpen = useWorkspaceStore((s) => s.setArchetypeConsoleOpen);
+  const createTrip = useWorkspaceStore((s) => s.createTrip);
+  const switchTrip = useWorkspaceStore((s) => s.switchTrip);
+  const updateTripMeta = useWorkspaceStore((s) => s.updateTripMeta);
+  const duplicateTrip = useWorkspaceStore((s) => s.duplicateTrip);
+  const deleteTrip = useWorkspaceStore((s) => s.deleteTrip);
+  const undoDeleteTrip = useWorkspaceStore((s) => s.undoDeleteTrip);
+  const dismissDeletedTripUndo = useWorkspaceStore((s) => s.dismissDeletedTripUndo);
+
+  const activeUser = useMemo(
+    () => users.find((u) => u.id === activeUserId) ?? users[0],
+    [users, activeUserId],
+  );
+  const archetypeProfile = useMemo(() => getArchetypeProfile(activeArchetype), [activeArchetype]);
+  const allArchetypes = useMemo(() => listAllArchetypes(), []);
+  const activeUserTrips = useMemo(
+    () =>
+      Object.values(workspacesByTripId)
+        .filter((w) => w.userId === activeUserId)
+        .sort((a, b) => a.createdAt - b.createdAt),
+    [workspacesByTripId, activeUserId],
+  );
+  const activeTrip = workspacesByTripId[activeTripId] ?? activeUserTrips[0];
   const xAxis = useOasisStore((s) => s.xAxis);
   const yAxis = useOasisStore((s) => s.yAxis);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
@@ -285,57 +332,74 @@ export function SpatialHud() {
     return pool.slice(0, 2).map((r) => r.id);
   };
 
-  const handleZoomStep = (factor: number) => {
-    if (factor < 1) {
-      if (focusedItemId && focusedLod === 4) {
-        setFocusedItem(focusedItemId, 3, 'click');
-        return;
-      }
-      if (focusedItemId || compareOverlayOpen) {
-        setFocusedItem(null);
-        closeCompareOverlay();
-        const cx = viewport.width / 2;
-        const cy = viewport.height / 2;
-        const wx = (cx - camera.x) / camera.scale;
-        const wy = (cy - camera.y) / camera.scale;
-        requestCameraGlide({
-          x: cx - wx * maxGridScale,
-          y: cy - wy * maxGridScale,
-          scale: maxGridScale,
-          source: 'human',
-          durationMs: 240,
-        });
-        return;
-      }
-    } else {
-      if (focusedItemId && focusedLod === 3) {
-        setFocusedItem(focusedItemId, 4, 'click');
-        return;
-      }
-      if (camera.scale >= maxGridScale - 0.02 && !focusedItemId && !compareOverlayOpen) {
-        if (compareTrayIds.length >= 2) {
-          openCompareOverlay();
-        } else {
-          const wx = (viewport.width / 2 - camera.x) / camera.scale;
-          const wy = (viewport.height / 2 - camera.y) / camera.scale;
-          const focal = findFocalRectAtWorldPoint(layout, wx, wy);
-          if (focal) setFocusedItem(focal.id, 3, 'click');
-        }
-        return;
-      }
+  const handleZoomStep = (direction: -1 | 1) => {
+    // Invariant 1: Cancel any active momentum or glide RAF immediately before reading live scale/stage
+    commandBus.signalHumanInterrupt();
+    const st = useOasisStore.getState();
+    const plan = computeMonotonicStepTarget({
+      direction,
+      startScale: st.camera.scale,
+      startStage: st.lodStage,
+      maxGridScale: st.maxGridScale,
+      minScale: 0.4,
+      focusedItemId: st.focusedItemId,
+      focusedLod: st.focusedLod,
+      compareOverlayOpen: st.compareOverlayOpen,
+      compareTrayCount: st.compareTrayIds.length,
+    });
+
+    if (plan.action === 'exit_to_focus_3' && st.focusedItemId) {
+      setFocusedItem(st.focusedItemId, 3, 'click');
+      return;
+    }
+    if (plan.action === 'enter_focus_4' && st.focusedItemId) {
+      setFocusedItem(st.focusedItemId, 4, 'click');
+      return;
+    }
+    if (plan.action === 'enter_compare') {
+      openCompareOverlay();
+      return;
+    }
+    if (plan.action === 'enter_focus_3') {
+      const wx = (st.viewport.width / 2 - st.camera.x) / Math.max(0.01, st.camera.scale);
+      const wy = (st.viewport.height / 2 - st.camera.y) / Math.max(0.01, st.camera.scale);
+      const focal = findFocalRectAtWorldPoint(st.layout, wx, wy);
+      if (focal) setFocusedItem(focal.id, 3, 'click');
+      return;
+    }
+    if (plan.action === 'exit_to_grid_cap') {
+      setFocusedItem(null);
+      closeCompareOverlay();
+      const cx = st.viewport.width / 2;
+      const cy = st.viewport.height / 2;
+      const wx = (cx - st.camera.x) / Math.max(0.01, st.camera.scale);
+      const wy = (cy - st.camera.y) / Math.max(0.01, st.camera.scale);
+      requestCameraGlide({
+        x: cx - wx * plan.targetScale,
+        y: cy - wy * plan.targetScale,
+        scale: plan.targetScale,
+        source: 'human',
+        durationMs: 220,
+        stepDirection: -1,
+        startStage: 'LOD 2B',
+        targetStage: 'LOD 2B',
+      });
+      return;
     }
 
-    const nextScale = Math.max(0.4, Math.min(maxGridScale, camera.scale * factor));
-    const cx = viewport.width / 2;
-    const cy = viewport.height / 2;
-    const wx = (cx - camera.x) / camera.scale;
-    const wy = (cy - camera.y) / camera.scale;
+    const cx = st.viewport.width / 2;
+    const cy = st.viewport.height / 2;
+    const wx = (cx - st.camera.x) / Math.max(0.01, st.camera.scale);
+    const wy = (cy - st.camera.y) / Math.max(0.01, st.camera.scale);
     requestCameraGlide({
-      x: cx - wx * nextScale,
-      y: cy - wy * nextScale,
-      scale: nextScale,
+      x: cx - wx * plan.targetScale,
+      y: cy - wy * plan.targetScale,
+      scale: plan.targetScale,
       source: 'human',
-      durationMs: 260,
+      durationMs: 240,
+      stepDirection: direction,
+      startStage: plan.startStage,
+      targetStage: plan.targetStage,
     });
   };
 
@@ -468,42 +532,340 @@ export function SpatialHud() {
   const viewModes: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
     { id: 'planning', label: 'Planning', icon: <Compass className="h-3 w-3" /> },
     { id: 'on_trip', label: 'On-Trip', icon: <MapIcon className="h-3 w-3" /> },
-    { id: 'advisor_pro', label: 'Advisor Pro', icon: <Briefcase className="h-3 w-3" /> },
+    {
+      id: 'advisor_pro',
+      label: archetypeProfile.hudPolicy.proConsoleLabel || 'Pro Console',
+      icon: <Briefcase className="h-3 w-3" />,
+    },
   ];
 
   return (
     <>
-      {/* TOP-LEFT: Oasis Brand + Mode Switcher + Co-Branded Partner Scope Row */}
+      {/* POD 1 (TOP-LEFT): Workspace & Identity Pod (User + 7 Archetypes, Multi-Trip CRUD, Presence/Huddle) */}
       <div
+        data-testid="hud-pod-workspace"
         className={`pointer-events-none fixed top-3.5 z-30 flex flex-col items-start gap-1.5 ${
           typeof window !== 'undefined' && window.oasisDesktop?.platform === 'darwin'
             ? 'left-20'
             : 'left-4'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="pointer-events-auto oasis-glass flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
-            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-xs shadow-[0_0_16px_rgba(245,158,11,0.5)]">
-              O
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-white">Oasis</span>
-            <span
-              data-testid="halo-volume-pill"
-              className={`hidden 2xl:inline text-[10px] font-mono-tabular border-l border-white/10 pl-2 transition ${
-                isPrefetchingHorizon ? 'text-amber-300 animate-pulse' : 'text-zinc-400'
-              }`}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Brand + User & 7-Archetype Switcher */}
+          <div className="pointer-events-auto relative">
+            <button
+              type="button"
+              data-testid="workspace-user-switcher"
+              onClick={() => {
+                setUserMenuOpen((v) => !v);
+                setTripMenuOpen(false);
+              }}
+              className="oasis-glass flex items-center gap-2 rounded-full px-2.5 py-1 hover:border-amber-400/50 transition cursor-pointer"
             >
-              {lastSearchHaulCount} options loaded · 3×3 Halo {isPrefetchingHorizon ? 'Expanding…' : 'Ready'}
-            </span>
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-black font-bold text-[11px] shadow-[0_0_14px_rgba(245,158,11,0.45)]">
+                O
+              </div>
+              <div className="text-left leading-tight">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white">
+                  <span>{activeUser?.name ?? 'Oasis'}</span>
+                  <span
+                    className="rounded-full px-1.5 py-0.2 text-[9px] font-bold text-black"
+                    style={{ backgroundColor: archetypeProfile.badgeColor }}
+                  >
+                    {archetypeProfile.shortLabel}
+                  </span>
+                </div>
+              </div>
+              <ChevronDown className="h-3 w-3 text-zinc-400" />
+            </button>
+
+            {userMenuOpen && (
+              <div
+                data-testid="workspace-user-menu"
+                className="oasis-glass absolute left-0 top-10 z-50 w-80 rounded-2xl border border-white/15 bg-[#090c14]/96 p-3 space-y-3 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-white">
+                    Switch User Account ({users.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="rounded-full p-1 text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      data-testid={`switch-user-${u.id}`}
+                      onClick={() => {
+                        switchUser(u.id);
+                        setUserMenuOpen(false);
+                      }}
+                      className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-left text-[10.5px] transition cursor-pointer ${
+                        u.id === activeUserId
+                          ? 'bg-amber-400/20 border border-amber-400/60 text-white'
+                          : 'bg-white/5 hover:bg-white/12 text-zinc-300'
+                      }`}
+                    >
+                      <span
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-black"
+                        style={{ backgroundColor: u.accentColor }}
+                      >
+                        {u.avatar}
+                      </span>
+                      <span className="truncate font-medium">{u.name}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="font-semibold text-amber-300">
+                      7 Standardized User Archetypes
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="open-archetype-console-btn"
+                      onClick={() => {
+                        setArchetypeConsoleOpen(true);
+                        setUserMenuOpen(false);
+                      }}
+                      className="rounded-full bg-white/10 hover:bg-amber-400 hover:text-black px-2 py-0.5 text-[9.5px] font-semibold text-zinc-200 cursor-pointer"
+                    >
+                      Open Console
+                    </button>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+                    {allArchetypes.map((arch) => (
+                      <button
+                        key={arch.id}
+                        type="button"
+                        data-testid={`select-archetype-${arch.id}`}
+                        onClick={() => {
+                          setActiveArchetype(arch.id);
+                          setUserMenuOpen(false);
+                        }}
+                        className={`w-full rounded-xl px-2.5 py-1.5 text-left transition cursor-pointer ${
+                          activeArchetype === arch.id
+                            ? 'bg-white/15 border border-amber-400/65 text-white'
+                            : 'bg-white/4 hover:bg-white/10 text-zinc-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: arch.badgeColor }}
+                            />
+                            {arch.label}
+                          </span>
+                          {activeArchetype === arch.id && (
+                            <UserCheck className="h-3 w-3 text-amber-300" />
+                          )}
+                        </div>
+                        <p className="text-[9.5px] text-zinc-400 line-clamp-1 mt-0.5">
+                          {arch.description}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Mode Switcher */}
-          <div className="pointer-events-auto oasis-glass-subtle flex items-center rounded-full p-0.5">
+          {/* Multi-Trip Isolated Grid Switcher & CRUD */}
+          <div className="pointer-events-auto relative">
+            <button
+              type="button"
+              data-testid="trip-switcher-btn"
+              onClick={() => {
+                setTripMenuOpen((v) => !v);
+                setUserMenuOpen(false);
+              }}
+              className="oasis-glass flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium text-white hover:border-amber-400/50 transition cursor-pointer"
+            >
+              <span className="max-w-[140px] truncate font-semibold">
+                {activeTrip?.title ?? 'Active Trip'}
+              </span>
+              <span className="rounded-full bg-white/10 px-1.5 text-[9.5px] font-mono-tabular text-zinc-300">
+                {activeUserTrips.length}
+              </span>
+              <ChevronDown className="h-3 w-3 text-zinc-400" />
+            </button>
+
+            {tripMenuOpen && (
+              <div
+                data-testid="trip-switcher-menu"
+                className="oasis-glass absolute left-0 top-10 z-50 w-80 rounded-2xl border border-white/15 bg-[#090c14]/96 p-3 space-y-2 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] font-semibold text-white">
+                      Isolated Trip Grids
+                    </div>
+                    <div className="text-[9.5px] text-zinc-400">
+                      Each trip isolates camera, axes, haul, Dock &amp; Yjs room
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="create-new-trip-btn"
+                    onClick={() => {
+                      createTrip();
+                      setTripMenuOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-400 hover:bg-amber-300 px-2.5 py-1 text-[10px] font-bold text-black cursor-pointer"
+                  >
+                    <FolderPlus className="h-3 w-3" /> New Trip
+                  </button>
+                </div>
+
+                <div className="space-y-1 max-h-56 overflow-y-auto">
+                  {activeUserTrips.map((ws) => (
+                    <div
+                      key={ws.tripId}
+                      className={`rounded-xl px-2.5 py-2 transition ${
+                        ws.tripId === activeTripId
+                          ? 'bg-amber-400/18 border border-amber-400/55'
+                          : 'bg-white/5 hover:bg-white/10 border border-transparent'
+                      }`}
+                    >
+                      {editingTripId === ws.tripId ? (
+                        <form
+                          className="flex items-center gap-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (editingTitle.trim()) {
+                              updateTripMeta(ws.tripId, { title: editingTitle.trim() });
+                            }
+                            setEditingTripId(null);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            value={editingTitle}
+                            onChange={(e) => setEditingTitle(e.target.value)}
+                            className="flex-1 rounded-lg bg-black/50 border border-amber-400/50 px-2 py-0.5 text-[11px] text-white outline-none"
+                            autoFocus
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-black cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            data-testid={`switch-trip-${ws.tripId}`}
+                            onClick={() => {
+                              switchTrip(ws.tripId);
+                              setTripMenuOpen(false);
+                            }}
+                            className="flex-1 text-left cursor-pointer min-w-0"
+                          >
+                            <div className="truncate text-[11px] font-semibold text-white">
+                              {ws.title}
+                            </div>
+                            <div className="truncate text-[9.5px] text-zinc-400">
+                              {ws.destination} · {ws.dates} · {ws.tripDock.length} pinned
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              title="Rename trip"
+                              onClick={() => {
+                                setEditingTripId(ws.tripId);
+                                setEditingTitle(ws.title);
+                              }}
+                              className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Duplicate trip grid"
+                              data-testid={`duplicate-trip-${ws.tripId}`}
+                              onClick={() => {
+                                duplicateTrip(ws.tripId);
+                                setTripMenuOpen(false);
+                              }}
+                              className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete trip grid"
+                              data-testid={`delete-trip-${ws.tripId}`}
+                              onClick={() => deleteTrip(ws.tripId)}
+                              className="rounded-md p-1 text-zinc-400 hover:bg-rose-500/25 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Multiplayer Presence & Voice Huddle Capsule (hidden in solo minimalist mode unless peers joined) */}
+          {(archetypeProfile.hudPolicy.showMultiplayerCapsule || peers.length > 0) && (
+            <div className="pointer-events-auto flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setMultiplayerDrawerOpen(!multiplayerDrawerOpen)}
+                title="Multiplayer Spatial Room, Co-Planners & Group Consensus"
+                className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                  multiplayerDrawerOpen || peers.length > 0
+                    ? 'border-sky-400/65 text-sky-200'
+                    : 'text-zinc-200 hover:text-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5 text-sky-300" />
+                <span className="hidden lg:inline">Room</span>
+                <span className="rounded-full bg-sky-400/20 px-1.5 text-[10px] font-mono-tabular text-sky-300">
+                  {peers.length + 1}
+                </span>
+              </button>
+              <VoiceHuddleBar />
+            </div>
+          )}
+
+          {/* POD 2 (TOP-CENTER INLINE): Spatial Mode & Halo Pill */}
+          <div
+            data-testid="hud-pod-spatial-mode"
+            className="pointer-events-auto oasis-glass-subtle flex items-center gap-1 rounded-full p-0.5"
+          >
             {viewModes.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setViewMode(m.id)}
+                onClick={() => {
+                  if (
+                    m.id === 'advisor_pro' &&
+                    (activeArchetype === 'travel_coordinator' ||
+                      activeArchetype === 'vo_ts_vc_company_member' ||
+                      activeArchetype === 'oasis_company_member')
+                  ) {
+                    setArchetypeConsoleOpen(true);
+                  } else {
+                    setViewMode(m.id);
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                   viewMode === m.id
                     ? m.id === 'advisor_pro'
@@ -516,8 +878,41 @@ export function SpatialHud() {
                 <span>{m.label}</span>
               </button>
             ))}
+            <span
+              data-testid="halo-volume-pill"
+              className={`hidden 2xl:inline text-[10px] font-mono-tabular border-l border-white/10 pl-2 pr-2 transition ${
+                isPrefetchingHorizon ? 'text-amber-300 animate-pulse' : 'text-zinc-400'
+              }`}
+            >
+              {lastSearchHaulCount} · 3×3 Halo {isPrefetchingHorizon ? 'Expanding…' : 'Ready'}
+            </span>
           </div>
         </div>
+
+        {/* Undo Toast for Deleted Trip */}
+        {deletedTripUndo && (
+          <div
+            data-testid="deleted-trip-undo-toast"
+            className="pointer-events-auto oasis-glass flex items-center gap-2 rounded-full border border-amber-400/50 bg-[#0b0e17]/95 px-3 py-1 text-[11px] text-zinc-100 shadow-xl"
+          >
+            <span>Deleted &ldquo;{deletedTripUndo.workspace.title}&rdquo;</span>
+            <button
+              type="button"
+              data-testid="undo-delete-trip-btn"
+              onClick={() => undoDeleteTrip()}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-black cursor-pointer"
+            >
+              <Undo2 className="h-3 w-3" /> Undo
+            </button>
+            <button
+              type="button"
+              onClick={dismissDeletedTripUndo}
+              className="text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
         {(aboundOverlay || scopedRegion || true) && (
           <div className="flex flex-wrap items-center gap-1.5">
@@ -837,20 +1232,24 @@ export function SpatialHud() {
         )}
       </div>
 
-      {/* TOP-RIGHT CLUSTER: LOD Badge, Reset View, Trip Constitution, Guide Mode, Minimap */}
-      <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex max-w-[66vw] flex-col items-end gap-2">
+      {/* POD 3 (TOP-RIGHT): Monotonic Zoom, Consolidated Intelligence Menu & Wallet Pod */}
+      <div
+        data-testid="hud-pod-zoom-intel"
+        className="pointer-events-none fixed right-4 top-3.5 z-30 flex max-w-[66vw] flex-col items-end gap-2"
+      >
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
-          {/* Purposeful Semantic Zoom Hierarchy Pill (4-6 Card Grid Cap + Compare + Focus/360) */}
+          {/* Monotonic Semantic Zoom Stepper [- LOD Badge + Reset] */}
           <div className="oasis-glass relative flex items-center gap-1 rounded-full px-2 py-1">
             <button
               type="button"
+              data-testid="zoom-out-btn"
               aria-label="Zoom out"
-              onClick={() => handleZoomStep(0.76)}
+              onClick={() => handleZoomStep(-1)}
               className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-300 cursor-pointer"
             >
               <Minus className="h-3 w-3" />
             </button>
-            <div className="flex items-center gap-1 px-1">
+            <div data-testid="lod-badge" className="flex items-center gap-1 px-1">
               <Layers className="h-3.5 w-3.5 text-amber-300" />
               <span className="text-[11px] font-semibold text-white whitespace-nowrap">
                 {compareOverlayOpen
@@ -880,8 +1279,8 @@ export function SpatialHud() {
                   { id: 'macro', label: 'Macro (0)', title: 'Macro (LOD 0)' },
                   { id: 'cluster', label: 'Cluster (1)', title: 'Cluster (LOD 1)' },
                   { id: 'shortlist', label: 'Shortlist (2A)', title: 'Shortlist (LOD 2A)' },
-                  { id: 'grid_cap', label: '4–6 Grid (2B Cap)', title: '4–6 Grid (LOD 2B Cap)' },
-                  { id: 'compare', label: 'Compare (2–3)', title: 'Compare (2–3)' },
+                  { id: 'grid_cap', label: '4–6 Grid (2B)', title: '4–6 Grid (LOD 2B Cap)' },
+                  { id: 'compare', label: 'Compare', title: 'Compare (2–3)' },
                   { id: 'focus', label: 'Focus / 360°', title: 'Focus / 360°' },
                 ] as const
               ).map((pill) => (
@@ -904,11 +1303,30 @@ export function SpatialHud() {
             </div>
             <button
               type="button"
+              data-testid="zoom-in-btn"
               aria-label="Zoom in"
-              onClick={() => handleZoomStep(1.28)}
+              onClick={() => handleZoomStep(1)}
               className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-300 cursor-pointer"
             >
               <Plus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetView}
+              title="Reset camera view"
+              className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMinimapOpen(!minimapOpen)}
+              aria-label="Toggle density minimap"
+              className={`flex h-6 w-6 items-center justify-center rounded-full transition cursor-pointer ${
+                minimapOpen ? 'bg-amber-400/20 text-amber-300' : 'text-zinc-400 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Crosshair className="h-3 w-3" />
             </button>
             {zoomDetentProgress > 0.04 && (
               <div
@@ -925,188 +1343,162 @@ export function SpatialHud() {
             )}
           </div>
 
-          {/* Trip Constitution Trigger */}
-          <button
-            type="button"
-            onClick={() => setConstitutionOpen(!constitutionOpen)}
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              constitutionOpen
-                ? 'border-amber-400/70 text-amber-200'
-                : 'text-zinc-200 hover:text-white'
-            }`}
-          >
-            <Sliders className="h-3.5 w-3.5 text-amber-300" />
-            <span>Trip Goals</span>
-            <span className="rounded-full bg-amber-400/20 px-1.5 text-[10px] font-mono-tabular text-amber-300">
-              {tripConstitution.goals.length}
-            </span>
-          </button>
+          {/* Consolidated Intelligence Capsule (AI, Scout, Analytics, Chat, Demo + Overflow Menu) */}
+          <div className="oasis-glass relative flex items-center gap-0.5 rounded-full px-1.5 py-1">
+            <button
+              type="button"
+              data-testid="open-provider-hub-btn"
+              onClick={() => setProviderHubOpen(true)}
+              title={`BYOS Multi-Model AI Hub · Active Trip DNA: ${tripDna.velocityMode}`}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+            >
+              <Cpu className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden lg:inline">AI</span>
+            </button>
 
-          {/* Multiplayer Room & Consensus Drawer Trigger */}
-          <button
-            type="button"
-            onClick={() => setMultiplayerDrawerOpen(!multiplayerDrawerOpen)}
-            title="Multiplayer Spatial Room, Co-Planners & Group Consensus"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              multiplayerDrawerOpen || peers.length > 0
-                ? 'border-sky-400/65 text-sky-200'
-                : 'text-zinc-200 hover:text-white'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5 text-sky-300" />
-            <span className="hidden lg:inline">Room</span>
-            <span className="rounded-full bg-sky-400/20 px-1.5 text-[10px] font-mono-tabular text-sky-300">
-              {peers.length + 1}
-            </span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-scout-pip-btn"
+              onClick={() => setScoutPipOpen(!scoutPipOpen)}
+              title="Scout Workbot Sandboxed Browser Monitor"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                scoutPipOpen
+                  ? 'bg-emerald-500/25 text-emerald-200'
+                  : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5 text-emerald-300" />
+              <span className="hidden xl:inline">Scout</span>
+            </button>
 
-          {/* BYOS Provider Hub Trigger */}
-          <button
-            type="button"
-            data-testid="open-provider-hub-btn"
-            onClick={() => setProviderHubOpen(true)}
-            title={`BYOS Multi-Model AI Hub · Active Trip DNA: ${tripDna.velocityMode}`}
-            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <Cpu className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden lg:inline">BYOS AI</span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-messenger-btn"
+              onClick={() => setMessengerOpen(!messengerOpen)}
+              title="Omni-Thread & Multi-Party Spatial Messenger"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                messengerOpen
+                  ? 'bg-amber-400/25 text-amber-200'
+                  : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden lg:inline">Chat</span>
+            </button>
 
-          {/* Local-First Analytics & 4-Tier Routing Inspector Trigger */}
-          <button
-            type="button"
-            data-testid="open-analytics-btn"
-            onClick={() => setAnalyticsModalOpen(true)}
-            title="Local-First Analytics & 4-Tier Objective Routing Telemetry"
-            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
-            <span className="hidden xl:inline">Analytics</span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-analytics-btn"
+              onClick={() => setAnalyticsModalOpen(true)}
+              title="Local-First Analytics & 4-Tier Objective Routing Telemetry"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
+            </button>
 
-          {/* Scout Workbot PIP Monitor Trigger */}
-          <button
-            type="button"
-            data-testid="open-scout-pip-btn"
-            onClick={() => setScoutPipOpen(!scoutPipOpen)}
-            title="Scout Workbot Sandboxed Browser Monitor"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              scoutPipOpen
-                ? 'border-emerald-400/70 text-emerald-200'
-                : 'text-zinc-200 hover:text-white'
-            }`}
-          >
-            <Bot className="h-3.5 w-3.5 text-emerald-300" />
-            <span className="hidden xl:inline">Scout</span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-director-btn"
+              onClick={toggleDirectorShowcase}
+              title="Launch 2-Minute Narrative Showcase Director Mode (Cmd+Shift+D)"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                directorActive
+                  ? 'bg-amber-400 text-black font-bold'
+                  : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Clapperboard className="h-3.5 w-3.5" />
+            </button>
 
-          {/* Multi-Party Spatial Messenger Trigger */}
-          <button
-            type="button"
-            data-testid="open-messenger-btn"
-            onClick={() => setMessengerOpen(!messengerOpen)}
-            title="Multi-Party Spatial Messenger (Group Chat, Cohorts & Private Bot/Human DMs)"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              messengerOpen
-                ? 'border-amber-400/75 text-amber-200'
-                : 'text-zinc-200 hover:text-white'
-            }`}
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden lg:inline">Chat</span>
-          </button>
+            <button
+              type="button"
+              data-testid="intelligence-menu-btn"
+              onClick={() => setIntelMenuOpen((v) => !v)}
+              title="More Intelligence & Autonomy Controls"
+              className="inline-flex items-center rounded-full px-1.5 py-0.5 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
 
-          {/* 120-Second Narrative Showcase Director Mode Trigger */}
-          <button
-            type="button"
-            data-testid="open-director-btn"
-            onClick={toggleDirectorShowcase}
-            title="Launch 2-Minute Narrative Showcase Director Mode (Cmd+Shift+D · Cmd+Shift+H Clean Chrome)"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              directorActive
-                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                : 'text-zinc-200 hover:text-white'
-            }`}
-          >
-            <Clapperboard className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden xl:inline">Demo</span>
-          </button>
-
-          {/* Loyalty & Partner Overlays Trigger */}
-          <button
-            type="button"
-            onClick={() => setLoyaltyModalOpen(true)}
-            title="Loyalty Wallet & Partner Member Overlays"
-            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <Wallet className="h-3.5 w-3.5 text-emerald-300" />
-            <span className="hidden xl:inline">Loyalty</span>
-          </button>
-
-          {/* Outbound Concierge Comms Drawer Trigger */}
-          <button
-            type="button"
-            onClick={() => setConciergeDrawerOpen(true)}
-            title="Outbound Concierge Comms (Voice Hold-Queue, SMS, Email & Tier 1-3 Gates)"
-            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <PhoneCall className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden 2xl:inline">Concierge</span>
-            {conciergeDraftCount > 0 && (
-              <span className="rounded-full bg-amber-400/25 px-1.5 text-[10px] font-mono-tabular text-amber-200">
-                {conciergeDraftCount}
-              </span>
+            {intelMenuOpen && (
+              <div className="oasis-glass absolute right-0 top-10 z-50 w-60 rounded-2xl border border-white/15 bg-[#090c14]/96 p-2 space-y-1 text-[11px] shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConciergeDrawerOpen(true);
+                    setIntelMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-zinc-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <PhoneCall className="h-3.5 w-3.5 text-amber-300" /> Outbound Concierge
+                  </span>
+                  {conciergeDraftCount > 0 && (
+                    <span className="rounded-full bg-amber-400/25 px-1.5 text-[10px] text-amber-200">
+                      {conciergeDraftCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = agentExecutionMode === 'guide' ? 'drive' : 'guide';
+                    setAgentExecutionMode(next);
+                    if (next === 'guide') handleToggleGuideDemo();
+                    setIntelMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-zinc-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Target className="h-3.5 w-3.5 text-amber-300" /> Agent Mode
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-amber-300 uppercase">
+                    {agentExecutionMode}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArchetypeConsoleOpen(true);
+                    setIntelMenuOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-zinc-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-300" /> {archetypeProfile.hudPolicy.proConsoleLabel}
+                  </span>
+                </button>
+              </div>
             )}
-          </button>
+          </div>
 
-          {/* Drop-In WebRTC Voice Huddle Pill */}
-          <VoiceHuddleBar />
-
-          {/* Guide Mode vs Drive Mode Toggle (Skydive/Freefall) */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = agentExecutionMode === 'guide' ? 'drive' : 'guide';
-              setAgentExecutionMode(next);
-              if (next === 'guide') handleToggleGuideDemo();
-            }}
-            title="Switch Skydive/Freefall Agent Mode between Guide (non-mutating highlights) and Drive"
-            className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
-              agentExecutionMode === 'drive'
-                ? 'border-amber-400 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.25)]'
-                : guideModeActive
-                  ? 'border-amber-400/70 text-amber-300'
-                  : 'text-zinc-300 hover:text-white'
-            }`}
-          >
-            <Target className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {agentExecutionMode === 'drive' ? 'Drive' : 'Guide'}
-            </span>
-          </button>
-
-          {/* Reset View */}
-          <button
-            type="button"
-            onClick={handleResetView}
-            title="Reset camera view"
-            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Reset</span>
-          </button>
-
-          {/* Toggle Minimap */}
-          <button
-            type="button"
-            onClick={() => setMinimapOpen(!minimapOpen)}
-            aria-label="Toggle density minimap"
-            className={`oasis-glass flex h-8 w-8 items-center justify-center rounded-full transition cursor-pointer ${
-              minimapOpen ? 'text-amber-300 border-amber-400/40' : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </button>
+          {/* Wallet, Overlays & Trip Constitution Capsule */}
+          <div className="oasis-glass flex items-center gap-0.5 rounded-full px-1.5 py-1">
+            <button
+              type="button"
+              onClick={() => setLoyaltyModalOpen(true)}
+              title="Loyalty Wallet & Partner Member Overlays"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+            >
+              <Wallet className="h-3.5 w-3.5 text-emerald-300" />
+              <span className="hidden xl:inline">Wallet</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConstitutionOpen(!constitutionOpen)}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                constitutionOpen
+                  ? 'bg-amber-400/20 text-amber-200'
+                  : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden lg:inline">Goals</span>
+              <span className="rounded-full bg-amber-400/20 px-1 text-[9.5px] font-mono-tabular text-amber-300">
+                {tripConstitution.goals.length}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Collapsible Density Minimap */}

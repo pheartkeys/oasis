@@ -472,6 +472,17 @@ export interface PersistedTripSegmentRecord {
   updatedAt: number;
 }
 
+export interface PersistedTripWorkspaceRecord {
+  tripId: string;
+  userId: string;
+  title: string;
+  destination: string;
+  dates: string;
+  roomId: string;
+  snapshot: Record<string, unknown>;
+  updatedAt: number;
+}
+
 export interface OasisDesktopBridge {
   isDesktop: true;
   platform: string;
@@ -492,6 +503,9 @@ export interface OasisDesktopBridge {
     listTelemetry?: (limit?: number) => Promise<
       Array<{ id: string; eventType: string; payload: Record<string, unknown>; createdAt: number }>
     >;
+    listWorkspaces?: (userId?: string) => Promise<PersistedTripWorkspaceRecord[]>;
+    upsertWorkspace?: (ws: PersistedTripWorkspaceRecord) => Promise<{ ok: boolean }>;
+    deleteWorkspace?: (tripId: string) => Promise<{ ok: boolean }>;
   };
   skills: {
     listFiles: () => Promise<string[]>;
