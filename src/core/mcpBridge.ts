@@ -1,7 +1,7 @@
 import { commandBus } from './commandBus';
 import { parse4DSearchIntent } from './intentParser';
 import { useOasisStore } from '../store/oasisStore';
-import type { AxisKey, GuideCallout, LodLevel, SearchMode } from '../types/oasis';
+import type { AxisKey, GuideCallout, LodLevel, SearchMode, TripDnaState } from '../types/oasis';
 
 export interface McpSetAxesArgs {
   x: AxisKey;
@@ -33,6 +33,10 @@ export interface McpGuideHighlightArgs {
   callouts: Array<{ itemId: string; label: string; note: string }>;
 }
 
+export interface McpSetTripDnaArgs {
+  tripDna: TripDnaState;
+}
+
 export interface OasisMcpBridge {
   set_axes: (args: McpSetAxesArgs) => { ok: boolean; reason?: string };
   pan_to_region: (args: McpPanToRegionArgs) => { ok: boolean; reason?: string };
@@ -49,6 +53,7 @@ export interface OasisMcpBridge {
     rank: number;
     lod: LodLevel;
   }>;
+  set_trip_dna: (args: McpSetTripDnaArgs) => { ok: boolean; errors?: string[] };
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -271,6 +276,26 @@ export function createOasisMcpBridge(): OasisMcpBridge {
 
       return out.sort((a, b) => a.rank - b.rank);
     },
+
+    set_trip_dna({ tripDna }) {
+      let res: { ok: boolean; errors: string[] } = { ok: false, errors: ['Blocked by commandBus'] };
+      const decision = commandBus.dispatch(
+        'ai_mcp',
+        'UI_TOGGLE',
+        () => {
+          res = useOasisStore.getState().setTripDna(tripDna);
+          if (res.ok) {
+            useOasisStore.getState().pushNotification({
+              title: 'MCP: Trip DNA Updated',
+              body: `Velocity: ${tripDna.velocityMode} · Traits: ${tripDna.activeTraits.join(', ') || 'none'}`,
+              channel: 'mcp',
+            });
+          }
+        },
+        { tripDna },
+      );
+      return decision.accepted ? res : { ok: false, errors: [decision.reason ?? 'Preempted'] };
+    },
   };
 }
 
@@ -292,8 +317,33 @@ export function installMcpBridge(): () => void {
     };
 
     window.addEventListener('oasis:mcp', onCustomAction);
+
+    // Forward Electron main-process MCP server JSON-RPC calls into window.__OASIS_MCP__
+    const unsubscribeDesktopMcp = window.oasisDesktop?.mcp.onToolCall(({ callId, tool, args }) => {
+      try {
+        const fn = bridge[tool as keyof OasisMcpBridge] as ((a: unknown) => unknown) | undefined;
+        if (typeof fn !== 'function') {
+          window.oasisDesktop?.mcp.sendToolResult({
+            callId,
+            ok: false,
+            error: `Unknown tool: ${tool}`,
+          });
+          return;
+        }
+        const result = fn(args);
+        window.oasisDesktop?.mcp.sendToolResult({ callId, ok: true, result });
+      } catch (err) {
+        window.oasisDesktop?.mcp.sendToolResult({
+          callId,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
+
     return () => {
       window.removeEventListener('oasis:mcp', onCustomAction);
+      unsubscribeDesktopMcp?.();
       delete window.__OASIS_MCP__;
     };
   }

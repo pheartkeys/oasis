@@ -2,17 +2,24 @@ import { create } from 'zustand';
 import { TRAVEL_CATALOG } from '../data/catalog';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { parse4DSearchIntent } from '../core/intentParser';
+import { createDefaultTripDna, validateTripDna } from '../core/tripDna';
 import type {
   AxisKey,
+  CalendarBusyWindow,
   CameraState,
+  CanvasScope,
   ConciergeNotification,
   GuideCallout,
   LodLevel,
+  LoyaltyWalletState,
   ParsedSearchIntent,
+  PartnerOverlayState,
+  PersistedTripRoomRecord,
   SearchMode,
   TravelItem,
   TreemapLayoutResult,
   TripConstitution,
+  TripDnaState,
   TripDockSegment,
   TripGoal,
   ViewMode,
@@ -29,6 +36,13 @@ export interface CameraTargetGlide {
 }
 
 interface OasisStoreState {
+  roomId: string;
+  tripDna: TripDnaState;
+  canvasScope: CanvasScope;
+  loyaltyWallet: LoyaltyWalletState;
+  calendarBusyWindows: CalendarBusyWindow[];
+  providerHubOpen: boolean;
+  loyaltyModalOpen: boolean;
   items: TravelItem[];
   camera: CameraState;
   viewport: { width: number; height: number };
@@ -75,6 +89,16 @@ interface OasisStoreState {
   toggleTripGoal: (goal: TripGoal) => void;
   setTripPace: (pace: number) => void;
   setTripConstitution: (goals: TripGoal[], pace: number) => void;
+  setTripDna: (next: TripDnaState) => { ok: boolean; errors: string[] };
+  setCanvasScope: (scope: CanvasScope) => void;
+  upsertPartnerOverlay: (overlay: PartnerOverlayState) => void;
+  removePartnerOverlay: (overlayId: string) => void;
+  setLoyaltyWallet: (wallet: Partial<LoyaltyWalletState>) => void;
+  addCalendarBusyWindows: (windows: CalendarBusyWindow[]) => void;
+  setProviderHubOpen: (open: boolean) => void;
+  setLoyaltyModalOpen: (open: boolean) => void;
+  hydrateCanonicalState: () => Promise<void>;
+  persistCanonicalState: () => void;
   pinToTrip: (segment: Omit<TripDockSegment, 'segmentId' | 'status'>) => void;
   unpinFromTrip: (segmentId: string) => void;
   confirmAllTripSegments: () => void;
@@ -100,6 +124,22 @@ const INITIAL_CONSTITUTION: TripConstitution = {
   goals: ['Anniversary', 'Culinary'],
   pace: 42,
 };
+
+const INITIAL_TRIP_DNA: TripDnaState = createDefaultTripDna(
+  INITIAL_CONSTITUTION.goals,
+  INITIAL_CONSTITUTION.pace / 100,
+);
+
+const INITIAL_LOYALTY_WALLET: LoyaltyWalletState = {
+  cards: ['Chase Sapphire Reserve', 'Amex Platinum'],
+  hotelStatus: 'Marriott Bonvoy Platinum',
+  airlineStatus: 'United Premier Gold',
+  freeNightAwards: 2,
+  annualCreditsRemaining: 300,
+  pointsBalance: 185000,
+};
+
+const LOCAL_STORAGE_KEY = 'oasis:canonical-room:v1';
 
 const INITIAL_LAYOUT = buildSpatialTreemapLayout({
   requestId: 1,
@@ -137,6 +177,13 @@ function computeInitialCamera(layout: TreemapLayoutResult): CameraState {
 let glideNonceCounter = 1;
 
 export const useOasisStore = create<OasisStoreState>((set, get) => ({
+  roomId: 'room-default',
+  tripDna: INITIAL_TRIP_DNA,
+  canvasScope: 'open_market_plus_member',
+  loyaltyWallet: INITIAL_LOYALTY_WALLET,
+  calendarBusyWindows: [],
+  providerHubOpen: false,
+  loyaltyModalOpen: false,
   items: TRAVEL_CATALOG,
   camera: computeInitialCamera(INITIAL_LAYOUT),
   viewport: {
@@ -272,44 +319,301 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
 
   setSearchMode: (searchMode) => set({ searchMode }),
 
-  toggleTripGoal: (goal) =>
+  toggleTripGoal: (goal) => {
     set((state) => {
       const exists = state.tripConstitution.goals.includes(goal);
-      let nextGoals: TripGoal[];
-      if (exists) {
-        nextGoals = state.tripConstitution.goals.filter((g) => g !== goal);
-      } else {
-        // Keep up to 3 active goals per Trip Constitution spec
-        nextGoals = [...state.tripConstitution.goals, goal].slice(-3);
-      }
+      const nextGoals: TripGoal[] = exists
+        ? state.tripConstitution.goals.filter((g) => g !== goal)
+        : [...state.tripConstitution.goals, goal].slice(-3);
       return {
         tripConstitution: {
           ...state.tripConstitution,
           goals: nextGoals,
         },
+        tripDna: {
+          ...state.tripDna,
+          tripConstitution: {
+            ...state.tripDna.tripConstitution,
+            goals: nextGoals,
+          },
+        },
       };
-    }),
+    });
+    get().persistCanonicalState();
+  },
 
-  setTripPace: (pace) =>
+  setTripPace: (pace) => {
+    const clamped = Math.max(0, Math.min(100, pace));
     set((state) => ({
       tripConstitution: {
         ...state.tripConstitution,
-        pace: Math.max(0, Math.min(100, pace)),
+        pace: clamped,
       },
+      tripDna: {
+        ...state.tripDna,
+        tripConstitution: {
+          ...state.tripDna.tripConstitution,
+          pace: Number((clamped / 100).toFixed(2)),
+        },
+      },
+    }));
+    get().persistCanonicalState();
+  },
+
+  setTripConstitution: (goals, pace) => {
+    const clamped = Math.max(0, Math.min(100, pace));
+    const sliced = goals.slice(0, 3);
+    set((state) => ({
+      tripConstitution: {
+        goals: sliced,
+        pace: clamped,
+      },
+      tripDna: {
+        ...state.tripDna,
+        tripConstitution: {
+          goals: sliced,
+          pace: Number((clamped / 100).toFixed(2)),
+        },
+      },
+    }));
+    get().persistCanonicalState();
+  },
+
+  setTripDna: (next) => {
+    const check = validateTripDna(next);
+    if (!check.valid) {
+      return { ok: false, errors: check.errors };
+    }
+    const overlayScope = next.partnerOverlays?.[0]?.canvasScope ?? get().canvasScope;
+    set((state) => ({
+      tripDna: next,
+      canvasScope: overlayScope,
+      tripConstitution: {
+        goals: next.tripConstitution.goals.slice(0, 3) as TripGoal[],
+        pace: Math.round(next.tripConstitution.pace * 100),
+      },
+      effectiveCostMode:
+        next.activeTraits.includes('points_loyalty') ||
+        next.activeTraits.includes('vacation_ownership')
+          ? state.effectiveCostMode
+          : state.effectiveCostMode,
+    }));
+    get().persistCanonicalState();
+    return { ok: true, errors: [] };
+  },
+
+  setCanvasScope: (canvasScope) => {
+    set((state) => ({
+      canvasScope,
+      tripDna: {
+        ...state.tripDna,
+        partnerOverlays: (state.tripDna.partnerOverlays ?? []).map((ov) => ({
+          ...ov,
+          canvasScope,
+        })),
+      },
+    }));
+    get().persistCanonicalState();
+  },
+
+  upsertPartnerOverlay: (overlay) => {
+    set((state) => {
+      const existing = state.tripDna.partnerOverlays ?? [];
+      const idx = existing.findIndex((o) => o.overlayId === overlay.overlayId);
+      const nextOverlays =
+        idx >= 0
+          ? existing.map((o, i) => (i === idx ? overlay : o))
+          : [...existing, overlay];
+      const nextTraits = state.tripDna.activeTraits.includes('vacation_ownership')
+        ? state.tripDna.activeTraits
+        : ([...state.tripDna.activeTraits, 'vacation_ownership'] as TripDnaState['activeTraits']);
+      return {
+        canvasScope: overlay.canvasScope,
+        tripDna: {
+          ...state.tripDna,
+          activeTraits: nextTraits,
+          partnerOverlays: nextOverlays,
+        },
+      };
+    });
+    get().persistCanonicalState();
+  },
+
+  removePartnerOverlay: (overlayId) => {
+    set((state) => ({
+      canvasScope: 'open_market_plus_member',
+      tripDna: {
+        ...state.tripDna,
+        partnerOverlays: (state.tripDna.partnerOverlays ?? []).filter(
+          (o) => o.overlayId !== overlayId,
+        ),
+      },
+    }));
+    get().persistCanonicalState();
+  },
+
+  setLoyaltyWallet: (partial) => {
+    set((state) => ({
+      loyaltyWallet: { ...state.loyaltyWallet, ...partial },
+    }));
+    get().persistCanonicalState();
+  },
+
+  addCalendarBusyWindows: (windows) =>
+    set((state) => ({
+      calendarBusyWindows: [...state.calendarBusyWindows, ...windows],
     })),
 
-  setTripConstitution: (goals, pace) =>
-    set({
-      tripConstitution: {
-        goals: goals.slice(0, 3),
-        pace: Math.max(0, Math.min(100, pace)),
-      },
-    }),
+  setProviderHubOpen: (providerHubOpen) => set({ providerHubOpen }),
+  setLoyaltyModalOpen: (loyaltyModalOpen) => set({ loyaltyModalOpen }),
 
-  pinToTrip: (segment) =>
+  hydrateCanonicalState: async () => {
+    const roomId = get().roomId;
+    try {
+      if (typeof window !== 'undefined' && window.oasisDesktop?.db) {
+        const [room, segments, profile] = await Promise.all([
+          window.oasisDesktop.db.getRoom(roomId),
+          window.oasisDesktop.db.listSegments(roomId),
+          window.oasisDesktop.db.getProfile('local-traveler'),
+        ]);
+        if (room) {
+          set({
+            viewMode: room.mode,
+            xAxis: room.axisConfig.xAxis,
+            yAxis: room.axisConfig.yAxis,
+            effectiveCostMode: room.axisConfig.effectiveCostMode,
+            searchQuery: room.sharedFilters.searchQuery,
+            searchMode: room.sharedFilters.searchMode,
+            scopedRegion: room.sharedFilters.scopedRegion,
+            tripDna: room.tripDna,
+            canvasScope: room.tripDna.partnerOverlays?.[0]?.canvasScope ?? 'open_market_plus_member',
+            tripConstitution: {
+              goals: room.tripDna.tripConstitution.goals.slice(0, 3) as TripGoal[],
+              pace: Math.round(room.tripDna.tripConstitution.pace * 100),
+            },
+          });
+        }
+        if (segments.length > 0) {
+          set({
+            tripDock: segments.map((s) => ({
+              segmentId: s.segmentId,
+              itemId: s.itemId,
+              title: s.pricing.title,
+              vertical: s.type,
+              location: s.pricing.location,
+              region: s.pricing.region,
+              imageUrl: s.pricing.imageUrl,
+              tierName: s.pricing.tierName,
+              adults: s.pricing.adults,
+              children: s.pricing.children,
+              checkIn: s.pricing.checkIn,
+              checkOut: s.pricing.checkOut,
+              refundable: s.pricing.refundable,
+              price: s.pricing.price,
+              effectiveCost: s.pricing.effectiveCost,
+              status: s.status === 'disrupted' ? 'confirmed' : s.status,
+              pnr: s.pnr,
+            })),
+          });
+        }
+        if (profile?.loyaltyProfiles) {
+          set({ loyaltyWallet: profile.loyaltyProfiles });
+        }
+        return;
+      }
+
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          room?: PersistedTripRoomRecord;
+          tripDock?: TripDockSegment[];
+          loyaltyWallet?: LoyaltyWalletState;
+        };
+        if (parsed.room && validateTripDna(parsed.room.tripDna).valid) {
+          set({
+            viewMode: parsed.room.mode,
+            xAxis: parsed.room.axisConfig.xAxis,
+            yAxis: parsed.room.axisConfig.yAxis,
+            effectiveCostMode: parsed.room.axisConfig.effectiveCostMode,
+            scopedRegion: parsed.room.sharedFilters.scopedRegion,
+            tripDna: parsed.room.tripDna,
+            canvasScope:
+              parsed.room.tripDna.partnerOverlays?.[0]?.canvasScope ?? 'open_market_plus_member',
+            tripConstitution: {
+              goals: parsed.room.tripDna.tripConstitution.goals.slice(0, 3) as TripGoal[],
+              pace: Math.round(parsed.room.tripDna.tripConstitution.pace * 100),
+            },
+          });
+        }
+        if (Array.isArray(parsed.tripDock)) {
+          set({ tripDock: parsed.tripDock });
+        }
+        if (parsed.loyaltyWallet) {
+          set({ loyaltyWallet: parsed.loyaltyWallet });
+        }
+      }
+    } catch {
+      // Non-fatal fallback to initial defaults
+    }
+  },
+
+  persistCanonicalState: () => {
+    const st = get();
+    const roomRecord: PersistedTripRoomRecord = {
+      id: st.roomId,
+      title: 'Oasis Active Trip Room',
+      mode: st.viewMode,
+      axisConfig: {
+        xAxis: st.xAxis,
+        yAxis: st.yAxis,
+        effectiveCostMode: st.effectiveCostMode,
+      },
+      sharedFilters: {
+        searchQuery: st.searchQuery,
+        searchMode: st.searchMode,
+        scopedRegion: st.scopedRegion,
+      },
+      tripDna: st.tripDna,
+      updatedAt: Date.now(),
+    };
+
+    if (typeof window !== 'undefined' && window.oasisDesktop?.db) {
+      void window.oasisDesktop.db.upsertRoom(roomRecord);
+      void window.oasisDesktop.db.upsertProfile({
+        userId: 'local-traveler',
+        role: st.viewMode === 'advisor_pro' ? 'advisor' : 'organizer',
+        hardConstraints: {},
+        softPreferences: { pace: st.tripConstitution.pace },
+        loyaltyProfiles: st.loyaltyWallet,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(
+          LOCAL_STORAGE_KEY,
+          JSON.stringify({
+            room: roomRecord,
+            tripDock: st.tripDock,
+            loyaltyWallet: st.loyaltyWallet,
+          }),
+        );
+      } catch {
+        // Ignore quota errors in private browsing
+      }
+    }
+  },
+
+  pinToTrip: (segment) => {
+    const roomId = get().roomId;
+    let createdOrUpdatedId = '';
     set((state) => {
       const exists = state.tripDock.find((s) => s.itemId === segment.itemId);
       if (exists) {
+        createdOrUpdatedId = exists.segmentId;
         return {
           tripDock: state.tripDock.map((s) =>
             s.itemId === segment.itemId ? { ...s, ...segment } : s,
@@ -317,30 +621,67 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
           tripDockOpen: true,
         };
       }
+      createdOrUpdatedId = `seg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const next: TripDockSegment = {
         ...segment,
-        segmentId: `seg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        segmentId: createdOrUpdatedId,
         status: 'pinned',
       };
       return {
         tripDock: [...state.tripDock, next],
         tripDockOpen: true,
       };
-    }),
+    });
+    const seg = get().tripDock.find((s) => s.segmentId === createdOrUpdatedId);
+    if (seg && typeof window !== 'undefined' && window.oasisDesktop?.db) {
+      void window.oasisDesktop.db.upsertSegment({
+        segmentId: seg.segmentId,
+        roomId,
+        itemId: seg.itemId,
+        type: seg.vertical,
+        status: seg.status,
+        pnr: seg.pnr,
+        pricing: {
+          price: seg.price,
+          effectiveCost: seg.effectiveCost,
+          tierName: seg.tierName,
+          adults: seg.adults,
+          children: seg.children,
+          checkIn: seg.checkIn,
+          checkOut: seg.checkOut,
+          refundable: seg.refundable,
+          title: seg.title,
+          location: seg.location,
+          region: seg.region,
+          imageUrl: seg.imageUrl,
+        },
+        commsLog: [],
+        updatedAt: Date.now(),
+      });
+    }
+    get().persistCanonicalState();
+  },
 
-  unpinFromTrip: (segmentId) =>
+  unpinFromTrip: (segmentId) => {
     set((state) => ({
       tripDock: state.tripDock.filter((s) => s.segmentId !== segmentId),
-    })),
+    }));
+    if (typeof window !== 'undefined' && window.oasisDesktop?.db) {
+      void window.oasisDesktop.db.deleteSegment(segmentId);
+    }
+    get().persistCanonicalState();
+  },
 
-  confirmAllTripSegments: () =>
+  confirmAllTripSegments: () => {
     set((state) => ({
       tripDock: state.tripDock.map((s, idx) => ({
         ...s,
         status: 'confirmed',
         pnr: s.pnr ?? `OAS${String(4910 + idx * 37)}X`,
       })),
-    })),
+    }));
+    get().persistCanonicalState();
+  },
 
   setScopedRegion: (scopedRegion) => set({ scopedRegion }),
 

@@ -6,14 +6,17 @@ import { SpatialHud } from './components/SpatialHud';
 import { TripDock } from './components/TripDock';
 import { installMcpBridge } from './core/mcpBridge';
 import { useTreemapWorker } from './hooks/useTreemapWorker';
+import { useOasisStore } from './store/oasisStore';
 
 export function App() {
   useTreemapWorker();
+  const hydrateCanonicalState = useOasisStore((s) => s.hydrateCanonicalState);
 
   useEffect(() => {
+    void hydrateCanonicalState();
     const uninstall = installMcpBridge();
     return uninstall;
-  }, []);
+  }, [hydrateCanonicalState]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#060709] text-zinc-100">

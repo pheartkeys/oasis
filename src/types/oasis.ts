@@ -99,6 +99,82 @@ export interface TravelItem {
   sourceAttribution?: string;
 }
 
+export type VelocityMode = 'crisis_triage' | 'express' | 'campaign';
+
+export type ScarcityAnchor =
+  | 'club_or_villa_window'
+  | 'award_flight_or_pet_quota'
+  | 'hard_event_or_permit'
+  | 'multi_origin_convergence'
+  | 'standard_balanced';
+
+export type TripTrait =
+  | 'vacation_ownership'
+  | 'points_loyalty'
+  | 'group_mediation'
+  | 'bleisure_corporate'
+  | 'accessibility_care_family'
+  | 'pets_cargo_gear'
+  | 'hard_anchor_crisis'
+  | 'advisor_pro';
+
+export type CanvasScope = 'open_market_plus_member' | 'member_portfolio_only';
+
+export type AboundTier =
+  | 'Owner'
+  | 'Select'
+  | 'Executive'
+  | 'Presidential'
+  | 'Chairmans_Club'
+  | 'Reserve'
+  | 'Pinnacle';
+
+export interface PartnerPointBuckets {
+  holdingAccount?: number;
+  bankedExpiring?: number;
+  currentUseYear?: number;
+  borrowableNextYear?: number;
+  enrolledWeeksAvailable?: number;
+  hotelLoyaltyPoints?: number;
+}
+
+export interface PartnerOverlayState {
+  overlayId: string;
+  memberTier: string;
+  linkedHotelTier?: string;
+  useYearEnd?: string;
+  pointBuckets?: PartnerPointBuckets;
+  canvasScope: CanvasScope;
+}
+
+export interface TripDnaState {
+  velocityMode: VelocityMode;
+  scarcityAnchor: ScarcityAnchor;
+  activeTraits: TripTrait[];
+  partnerOverlays?: PartnerOverlayState[];
+  tripConstitution: {
+    goals: string[];
+    /** Normalized 0.0 (Slow/Restorative) to 1.0 (Packed/Bucket-List) per trait-dna-schema.json */
+    pace: number;
+  };
+}
+
+export interface CalendarBusyWindow {
+  id: string;
+  summary: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface LoyaltyWalletState {
+  cards: string[];
+  hotelStatus: string;
+  airlineStatus: string;
+  freeNightAwards: number;
+  annualCreditsRemaining: number;
+  pointsBalance: number;
+}
+
 export interface TripConstitution {
   goals: TripGoal[];
   pace: number; // 0 = Slow / Restorative, 100 = Packed / Bucket-List
@@ -249,8 +325,104 @@ export interface TreemapWorkerRequest {
   parsedIntent: ParsedSearchIntent | null;
   constitution: TripConstitution;
   scopedRegion: string | null;
+  canvasScope?: CanvasScope;
+  partnerOverlayActive?: boolean;
   tileWidth?: number;
   tileHeight?: number;
   gutter?: number;
   itemsPerTile?: number;
+}
+
+export interface PersistedTripRoomRecord {
+  id: string;
+  title: string;
+  mode: ViewMode;
+  axisConfig: { xAxis: AxisKey; yAxis: AxisKey; effectiveCostMode: boolean };
+  sharedFilters: { searchQuery: string; searchMode: SearchMode; scopedRegion: string | null };
+  tripDna: TripDnaState;
+  updatedAt: number;
+}
+
+export interface PersistedTravelerProfile {
+  userId: string;
+  role: 'organizer' | 'editor' | 'viewer' | 'advisor';
+  hardConstraints: Record<string, unknown>;
+  softPreferences: Record<string, unknown>;
+  loyaltyProfiles: LoyaltyWalletState;
+  updatedAt: number;
+}
+
+export interface PersistedTripSegmentRecord {
+  segmentId: string;
+  roomId: string;
+  itemId: string;
+  type: Vertical;
+  status: 'pinned' | 'held' | 'confirmed' | 'disrupted';
+  pnr?: string;
+  pricing: {
+    price: number;
+    effectiveCost: number;
+    tierName: string;
+    adults: number;
+    children: number;
+    checkIn: string;
+    checkOut: string;
+    refundable: boolean;
+    title: string;
+    location: string;
+    region: string;
+    imageUrl: string;
+    splitStayMode?: string;
+    clubPointsUsed?: number;
+    bonvoyPointsUsed?: number;
+  };
+  commsLog: Array<{ timestamp: number; channel: string; note: string }>;
+  updatedAt: number;
+}
+
+export interface OasisDesktopBridge {
+  isDesktop: true;
+  platform: string;
+  db: {
+    getRoom: (roomId: string) => Promise<PersistedTripRoomRecord | null>;
+    upsertRoom: (room: PersistedTripRoomRecord) => Promise<{ ok: boolean }>;
+    listSegments: (roomId: string) => Promise<PersistedTripSegmentRecord[]>;
+    upsertSegment: (segment: PersistedTripSegmentRecord) => Promise<{ ok: boolean }>;
+    deleteSegment: (segmentId: string) => Promise<{ ok: boolean }>;
+    getProfile: (userId: string) => Promise<PersistedTravelerProfile | null>;
+    upsertProfile: (profile: PersistedTravelerProfile) => Promise<{ ok: boolean }>;
+  };
+  skills: {
+    listFiles: () => Promise<string[]>;
+    readFile: (relativePath: string) => Promise<string | null>;
+  };
+  mcp: {
+    getServerInfo: () => Promise<{ url: string; tools: string[] }>;
+    onToolCall: (
+      handler: (payload: { callId: string; tool: string; args: Record<string, unknown> }) => void,
+    ) => () => void;
+    sendToolResult: (payload: {
+      callId: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+    }) => void;
+  };
+  ai?: {
+    detectDrivers: () => Promise<unknown>;
+    listAccounts: () => Promise<unknown>;
+    addAccount: (req: unknown) => Promise<unknown>;
+    setApiKey: (req: unknown) => Promise<unknown>;
+    setPoolStrategy: (req: unknown) => Promise<unknown>;
+    setRoleRoute: (req: unknown) => Promise<unknown>;
+    assembleSkill: (tripDna: TripDnaState) => Promise<unknown>;
+    classifyTripDna: (query: string, currentDna: TripDnaState) => Promise<TripDnaState>;
+    hydrateLiveOffer?: (itemId: string) => Promise<unknown>;
+  };
+}
+
+declare global {
+  interface Window {
+    oasisDesktop?: OasisDesktopBridge;
+  }
 }

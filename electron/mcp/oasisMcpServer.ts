@@ -1,0 +1,359 @@
+import http from 'node:http';
+import readline from 'node:readline';
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
+  {
+    name: 'set_axes',
+    description: 'Bind the 4D spatial mosaic X and Y axes.',
+    inputSchema: {
+      type: 'object',
+      required: ['x', 'y'],
+      properties: {
+        x: {
+          type: 'string',
+          enum: ['price', 'effectiveCost', 'rating', 'durationHours', 'avgTempF', 'distanceToCenterMi'],
+        },
+        y: {
+          type: 'string',
+          enum: ['price', 'effectiveCost', 'rating', 'durationHours', 'avgTempF', 'distanceToCenterMi'],
+        },
+      },
+    },
+  },
+  {
+    name: 'pan_to_region',
+    description: 'Smoothly glide the camera to a world coordinate or named destination region.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worldX: { type: 'number' },
+        worldY: { type: 'number' },
+        scale: { type: 'number' },
+        region: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'zoom_to_lod',
+    description: 'Zoom and focus a specific mosaic item to a discrete semantic zoom tier (LOD 0-4).',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId', 'lod'],
+      properties: {
+        itemId: { type: 'string' },
+        lod: { type: 'integer', minimum: 0, maximum: 4 },
+      },
+    },
+  },
+  {
+    name: 'search_mosaic',
+    description: 'Execute a 4D natural-language search across the Oasis spatial mosaic.',
+    inputSchema: {
+      type: 'object',
+      required: ['query'],
+      properties: {
+        query: { type: 'string' },
+        mode: { type: 'string', enum: ['reflow', 'spotlight'] },
+      },
+    },
+  },
+  {
+    name: 'pin_to_trip',
+    description: 'Pin a mosaic item into the active Trip Dock.',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId'],
+      properties: {
+        itemId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'guide_highlight',
+    description: 'Display non-mutating Guide Mode spotlight rings and callout labels on recommended tiles.',
+    inputSchema: {
+      type: 'object',
+      required: ['callouts'],
+      properties: {
+        callouts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['itemId', 'label', 'note'],
+            properties: {
+              itemId: { type: 'string' },
+              label: { type: 'string' },
+              note: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'clear_guide',
+    description: 'Clear active Guide Mode spotlight overlays.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_visible_tiles',
+    description: 'Return structured metadata for tiles currently intersecting the viewport.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_trip_dna',
+    description: 'Update the canonical Trip DNA vector (velocityMode, scarcityAnchor, activeTraits, partnerOverlays, tripConstitution).',
+    inputSchema: {
+      type: 'object',
+      required: ['tripDna'],
+      properties: {
+        tripDna: { type: 'object' },
+      },
+    },
+  },
+];
+
+export interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: '2.0';
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+export type McpToolExecutor = (
+  toolName: string,
+  args: Record<string, unknown>,
+) => Promise<unknown>;
+
+export class OasisMcpServer {
+  private readonly executeTool: McpToolExecutor;
+  private httpServer: http.Server | null = null;
+  private sseClients = new Set<http.ServerResponse>();
+  private port = 0;
+
+  constructor(executeTool: McpToolExecutor) {
+    this.executeTool = executeTool;
+  }
+
+  public async handleJsonRpc(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
+    const id = req.id ?? null;
+
+    if (req.method === 'notifications/initialized') {
+      return null;
+    }
+
+    if (req.method === 'ping') {
+      return { jsonrpc: '2.0', id, result: {} };
+    }
+
+    if (req.method === 'initialize') {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'oasis-local-mcp', version: '1.0.0' },
+        },
+      };
+    }
+
+    if (req.method === 'tools/list') {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { tools: OASIS_MCP_TOOLS },
+      };
+    }
+
+    if (req.method === 'tools/call') {
+      const name = String(req.params?.name ?? '');
+      const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      const toolExists = OASIS_MCP_TOOLS.some((t) => t.name === name);
+      if (!toolExists) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: `Unknown Oasis MCP tool: ${name}` },
+        };
+      }
+
+      try {
+        const output = await this.executeTool(name, args);
+        this.broadcastSse('tool_result', { tool: name, result: output });
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(output) }],
+            isError: false,
+          },
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: message }) }],
+            isError: true,
+          },
+        };
+      }
+    }
+
+    return {
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: ${req.method}` },
+    };
+  }
+
+  public startStdio(): void {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      crlfDelay: Infinity,
+    });
+
+    rl.on('line', async (line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('Content-Length:')) return;
+      try {
+        const req = JSON.parse(trimmed) as JsonRpcRequest;
+        const resp = await this.handleJsonRpc(req);
+        if (resp) {
+          process.stdout.write(`${JSON.stringify(resp)}\n`);
+        }
+      } catch (err) {
+        const errResp: JsonRpcResponse = {
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32700,
+            message: `Parse error: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        };
+        process.stdout.write(`${JSON.stringify(errResp)}\n`);
+      }
+    });
+  }
+
+  public async startHttp(preferredPort = 3847): Promise<{ url: string; port: number }> {
+    if (this.httpServer) {
+      return { url: `http://127.0.0.1:${this.port}`, port: this.port };
+    }
+
+    const server = http.createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET' && req.url === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, server: 'oasis-local-mcp', tools: OASIS_MCP_TOOLS.map((t) => t.name) }));
+        return;
+      }
+
+      if (req.method === 'GET' && req.url === '/sse') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(`event: endpoint\ndata: /mcp\n\n`);
+        this.sseClients.add(res);
+        req.on('close', () => this.sseClients.delete(res));
+        return;
+      }
+
+      if (req.method === 'POST' && req.url === '/mcp') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', async () => {
+          try {
+            const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as JsonRpcRequest;
+            const resp = await this.handleJsonRpc(payload);
+            if (!resp) {
+              res.writeHead(204);
+              res.end();
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(resp));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: null,
+                error: {
+                  code: -32700,
+                  message: err instanceof Error ? err.message : 'Invalid JSON',
+                },
+              }),
+            );
+          }
+        });
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not found' }));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', () => {
+        // Fallback to ephemeral loopback port if preferredPort is busy
+        server.listen(0, '127.0.0.1', () => resolve());
+      });
+      server.listen(preferredPort, '127.0.0.1', () => resolve());
+      server.once('close', () => reject(new Error('Server closed during startup')));
+    });
+
+    const address = server.address();
+    this.port = typeof address === 'object' && address ? address.port : preferredPort;
+    this.httpServer = server;
+    return { url: `http://127.0.0.1:${this.port}`, port: this.port };
+  }
+
+  private broadcastSse(event: string, data: unknown): void {
+    const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of this.sseClients) {
+      try {
+        client.write(msg);
+      } catch {
+        this.sseClients.delete(client);
+      }
+    }
+  }
+
+  public async stop(): Promise<void> {
+    for (const client of this.sseClients) {
+      client.end();
+    }
+    this.sseClients.clear();
+    if (this.httpServer) {
+      await new Promise<void>((resolve) => this.httpServer!.close(() => resolve()));
+      this.httpServer = null;
+    }
+  }
+}
