@@ -24,6 +24,7 @@ import { AudibleAlertDrawer } from './AudibleAlertDrawer';
 import { CardThreadPanel } from './CardThreadPanel';
 import { CompareWorkbenchOverlay } from './CompareWorkbenchOverlay';
 import { FocusedLodOverlay, MosaicCard } from './MosaicCard';
+import { MissionControlMosaic } from './MissionControlMosaic';
 import { NowLockedBar } from './NowLockedBar';
 import { OnTripTimelineOverlay } from './OnTripTimelineOverlay';
 import { OnTripVectorMap } from './OnTripVectorMap';
@@ -140,6 +141,9 @@ export function SpatialCanvas() {
   const clearPendingGlide = useOasisStore((s) => s.clearPendingGlide);
   const clearGuideCallouts = useOasisStore((s) => s.clearGuideCallouts);
   const pushNotification = useOasisStore((s) => s.pushNotification);
+  const advisorSubView = useOasisStore((s) => s.advisorSubView);
+  const setAdvisorSubView = useOasisStore((s) => s.setAdvisorSubView);
+  const setScopedRegion = useOasisStore((s) => s.setScopedRegion);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -1543,6 +1547,18 @@ export function SpatialCanvas() {
             </span>
           )}
         </div>
+      )}
+
+      {/* Phase 4D: Portfolio-Wide Duty of Care Mission Control Mosaic */}
+      {viewMode === 'advisor_pro' && advisorSubView === 'mission_control' && (
+        <MissionControlMosaic
+          onExitToClosingRoom={() => setAdvisorSubView('closing_room')}
+          onJumpToClientRoom={(trip) => {
+            setAdvisorSubView('closing_room');
+            setScopedRegion(trip.destination.split(',')[0]);
+            setFocusedItem(trip.primaryCatalogItemId, 3, 'click');
+          }}
+        />
       )}
 
       {/* 2-3 Card Head-to-Head Compare Matrix (LOD 3-Compare) */}

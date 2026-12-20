@@ -9,12 +9,15 @@ import {
 } from '../intelligence/salienceCompiler';
 import { compileAnonymousRoomRule, resolveGroupDeadlock } from '../services/groupMediator';
 import type { AutonomyActionKind } from '../services/autonomyGates';
+import type { DisruptionKind } from '../services/audibleEngine';
+import { decodeRawGdsPnr, type GdsPnrDecodeResult } from '../services/gdsPnrDecoder';
 import type { OutboundChannel } from '../services/outboundCommsService';
+import { executeSupervisedAutopilotSignOff } from '../services/supervisedAutopilot';
 import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import { LOD_STAGE_META, type LodStage } from '../utils/lod';
-import type { AxisKey, GuideCallout, LodLevel, SearchMode, TripDnaState } from '../types/oasis';
+import type { AxisKey, GuideCallout, LodLevel, SearchMode, TripDnaState, ViewMode } from '../types/oasis';
 
 export interface McpSetAxesArgs {
   x: AxisKey;
@@ -103,6 +106,52 @@ export interface OasisMcpBridge {
     portfolioRole?: PortfolioRole;
     attributions?: AttributionChip[];
     reason?: string;
+  };
+  set_view_mode: (args: {
+    mode: ViewMode;
+    advisorSubView?: 'closing_room' | 'mission_control';
+  }) => { ok: boolean; mode: ViewMode; advisorSubView?: 'closing_room' | 'mission_control' };
+  toggle_vector_map: (args: { enabled: boolean }) => { ok: boolean; enabled: boolean };
+  set_now_locked: (args: { enabled: boolean }) => { ok: boolean; enabled: boolean };
+  simulate_disruption: (args: { kind: DisruptionKind }) => {
+    ok: boolean;
+    disruptionId: string;
+    headline: string;
+    audibleCount: number;
+  };
+  apply_audible: (args: { audibleId: 'audible_a' | 'audible_b' }) => {
+    ok: boolean;
+    status: 'applied' | 'tier3_blocked' | 'not_found';
+    gateId?: string;
+  };
+  toggle_advisor_backstage: (args: { enabled: boolean }) => { ok: boolean; enabled: boolean };
+  decode_gds_pnr: (args: { rawText: string; importToDock?: boolean }) => {
+    ok: boolean;
+    decoded: GdsPnrDecodeResult;
+    importedCount: number;
+  };
+  get_mission_control_alerts: () => {
+    ok: boolean;
+    totalClients: number;
+    criticalCount: number;
+    alerts: Array<{
+      tripId: string;
+      clientName: string;
+      destination: string;
+      severity: string;
+      urgencyWeight: number;
+      disruptionHeadline?: string;
+      autopilotStatus: string;
+    }>;
+  };
+  approve_supervised_autopilot: (args: {
+    tripId: string;
+    audibleChoice: 'audible_a' | 'audible_b';
+  }) => {
+    ok: boolean;
+    status: 'approved_and_dispatched' | 'awaiting_advisor_signoff' | 'tier3_blocked' | 'not_found';
+    reason: string;
+    gateId?: string;
   };
 }
 
@@ -525,6 +574,131 @@ export function createOasisMcpBridge(): OasisMcpBridge {
         priorityScore: rect.priorityScore,
         portfolioRole: rect.portfolioRole ?? 'core_fit',
         attributions: rect.attributions ?? [],
+      };
+    },
+
+    set_view_mode({ mode, advisorSubView }) {
+      const store = useOasisStore.getState();
+      const decision = commandBus.dispatch('ai_mcp', 'UI_TOGGLE', () => {
+        store.setViewMode(mode);
+        if (advisorSubView && mode === 'advisor_pro') {
+          store.setAdvisorSubView(advisorSubView);
+        }
+      });
+      return {
+        ok: decision.accepted,
+        mode: useOasisStore.getState().viewMode,
+        advisorSubView: useOasisStore.getState().advisorSubView,
+      };
+    },
+
+    toggle_vector_map({ enabled }) {
+      const store = useOasisStore.getState();
+      const decision = commandBus.dispatch('ai_mcp', 'UI_TOGGLE', () => {
+        if (enabled && store.viewMode !== 'on_trip') {
+          store.setViewMode('on_trip');
+        }
+        store.setVectorMapMode(enabled);
+      });
+      return { ok: decision.accepted, enabled: useOasisStore.getState().vectorMapMode };
+    },
+
+    set_now_locked({ enabled }) {
+      const store = useOasisStore.getState();
+      const decision = commandBus.dispatch('ai_mcp', 'UI_TOGGLE', () => {
+        if (enabled && store.viewMode !== 'on_trip') {
+          store.setViewMode('on_trip');
+        }
+        store.setNowLockedMode(enabled);
+      });
+      return { ok: decision.accepted, enabled: useOasisStore.getState().nowLockedMode };
+    },
+
+    simulate_disruption({ kind }) {
+      const store = useOasisStore.getState();
+      if (store.viewMode !== 'on_trip') {
+        store.setViewMode('on_trip');
+      }
+      const plan = store.triggerDisruption(kind);
+      return {
+        ok: true,
+        disruptionId: plan.disruptionId,
+        headline: plan.headline,
+        audibleCount: plan.audibles.length,
+      };
+    },
+
+    apply_audible({ audibleId }) {
+      // Automated MCP caller can NEVER bypass Tier 3 financial gates
+      return useOasisStore.getState().applyAudiblePlan(audibleId, { callerSource: 'mcp_drive' });
+    },
+
+    toggle_advisor_backstage({ enabled }) {
+      const store = useOasisStore.getState();
+      const decision = commandBus.dispatch('ai_mcp', 'UI_TOGGLE', () => {
+        store.setAdvisorBackstageEnabled(enabled);
+      });
+      return { ok: decision.accepted, enabled: useOasisStore.getState().advisorBackstageEnabled };
+    },
+
+    decode_gds_pnr({ rawText, importToDock }) {
+      const decoded = decodeRawGdsPnr(rawText);
+      let importedCount = 0;
+      if (importToDock && decoded.segments.length > 0) {
+        const store = useOasisStore.getState();
+        for (const seg of decoded.segments) {
+          store.importConfirmedSegment(seg.tripDockSegment);
+          importedCount += 1;
+        }
+      }
+      return { ok: decoded.segments.length > 0, decoded, importedCount };
+    },
+
+    get_mission_control_alerts() {
+      const trips = useOasisStore.getState().advisorPortfolioTrips;
+      const sorted = [...trips]
+        .filter((t) => t.severity !== 'on_time')
+        .sort((a, b) => b.urgencyWeight - a.urgencyWeight);
+      return {
+        ok: true,
+        totalClients: trips.length,
+        criticalCount: trips.filter(
+          (t) => t.severity === 'critical' || t.severity === 'disrupted',
+        ).length,
+        alerts: sorted.map((t) => ({
+          tripId: t.tripId,
+          clientName: t.clientName,
+          destination: t.destination,
+          severity: t.severity,
+          urgencyWeight: t.urgencyWeight,
+          disruptionHeadline: t.disruptionHeadline,
+          autopilotStatus: t.stagedRecovery.approvalState,
+        })),
+      };
+    },
+
+    approve_supervised_autopilot({ tripId, audibleChoice }) {
+      const trip = useOasisStore
+        .getState()
+        .advisorPortfolioTrips.find((t) => t.tripId === tripId);
+      if (!trip) {
+        return {
+          ok: false,
+          status: 'not_found',
+          reason: `Portfolio trip "${tripId}" not found.`,
+        };
+      }
+      // Rule 4 of advisor-pro-and-b2b.md: MCP automated callers NEVER bypass Advisor UI sign-off
+      const res = executeSupervisedAutopilotSignOff({
+        trip,
+        audibleChoice,
+        callerSource: 'mcp_drive',
+      });
+      return {
+        ok: res.ok,
+        status: res.status,
+        reason: res.reason,
+        gateId: res.gateId,
       };
     },
   };

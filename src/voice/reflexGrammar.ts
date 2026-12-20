@@ -28,7 +28,10 @@ export type ReflexActionType =
   | 'GRID_CAP'
   | 'NOW_LOCKED'
   | 'APPLY_AUDIBLE_A'
-  | 'APPLY_AUDIBLE_B';
+  | 'APPLY_AUDIBLE_B'
+  | 'MISSION_CONTROL'
+  | 'CLIENT_FRONTSTAGE'
+  | 'ADVISOR_BACKSTAGE';
 
 export interface ReflexMatch {
   matched: boolean;
@@ -61,8 +64,11 @@ const REFLEX_RULES: Array<{ pattern: RegExp; action: ReflexActionType }> = [
   { pattern: /\b(apply\s+audible\s+a|audible\s+a)\b/i, action: 'APPLY_AUDIBLE_A' },
   { pattern: /\b(apply\s+audible\s+b|audible\s+b)\b/i, action: 'APPLY_AUDIBLE_B' },
   { pattern: /\b(grid\s+cap|four\s+to\s+six\s+grid|4\s*[-–]\s*6\s+grid)\b/i, action: 'GRID_CAP' },
+  { pattern: /\b(mission\s+control|duty\s+of\s+care)\b/i, action: 'MISSION_CONTROL' },
+  { pattern: /\b(client\s+frontstage|frontstage\s+preview|frontstage\s+mode)\b/i, action: 'CLIENT_FRONTSTAGE' },
+  { pattern: /\b(advisor\s+backstage|backstage\s+hud|backstage\s+on)\b/i, action: 'ADVISOR_BACKSTAGE' },
   { pattern: /\b(planning\s+mode)\b/i, action: 'SWITCH_PLANNING' },
-  { pattern: /\b(advisor\s+mode|advisor\s+pro|backstage)\b/i, action: 'SWITCH_ADVISOR' },
+  { pattern: /\b(advisor\s+mode|advisor\s+pro)\b/i, action: 'SWITCH_ADVISOR' },
 ];
 
 /**
@@ -327,6 +333,24 @@ export function dispatchVoiceUtterance(utterance: string): ReflexMatch {
       break;
     case 'SWITCH_ADVISOR':
       commandBus.dispatch('voice', 'UI_TOGGLE', () => store.setViewMode('advisor_pro'));
+      break;
+    case 'MISSION_CONTROL':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setViewMode('advisor_pro');
+        store.setAdvisorSubView('mission_control');
+      });
+      break;
+    case 'CLIENT_FRONTSTAGE':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setViewMode('advisor_pro');
+        store.setAdvisorBackstageEnabled(false);
+      });
+      break;
+    case 'ADVISOR_BACKSTAGE':
+      commandBus.dispatch('voice', 'UI_TOGGLE', () => {
+        store.setViewMode('advisor_pro');
+        store.setAdvisorBackstageEnabled(true);
+      });
       break;
   }
 

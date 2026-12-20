@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { TRAVEL_CATALOG } from '../data/catalog';
+import {
+  INITIAL_ADVISOR_PORTFOLIO,
+  applyPortfolioIrregularOpsWave,
+  type AdvisorClientTrip,
+} from '../data/advisorPortfolio';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { createDefaultTripDna, validateTripDna } from '../core/tripDna';
@@ -101,6 +106,8 @@ interface OasisStoreState {
   appliedAudibleId: string | null;
   onTripTimeShifts: Record<string, number>;
   advisorBackstageEnabled: boolean;
+  advisorSubView: 'closing_room' | 'mission_control';
+  advisorPortfolioTrips: AdvisorClientTrip[];
   agencyBranding: WhiteLabelBranding;
   curatedLibraryIds: string[];
   agencySalienceBoost: number;
@@ -173,6 +180,10 @@ interface OasisStoreState {
   setAudibleDrawerOpen: (open: boolean) => void;
   clearDisruption: () => void;
   setAdvisorBackstageEnabled: (enabled: boolean) => void;
+  setAdvisorSubView: (subView: 'closing_room' | 'mission_control') => void;
+  simulatePortfolioIrregularOps: () => void;
+  updatePortfolioTrip: (updated: AdvisorClientTrip) => void;
+  resetAdvisorPortfolio: () => void;
   setAgencyBranding: (partial: Partial<WhiteLabelBranding>) => void;
   toggleCuratedLibraryItem: (itemId: string) => void;
   setAgencySalienceBoost: (boost: number) => void;
@@ -346,6 +357,8 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   appliedAudibleId: null,
   onTripTimeShifts: {},
   advisorBackstageEnabled: true,
+  advisorSubView: 'closing_room',
+  advisorPortfolioTrips: INITIAL_ADVISOR_PORTFOLIO,
   agencyBranding: DEFAULT_WHITE_LABEL_BRANDING,
   curatedLibraryIds: [...DEFAULT_CURATED_PREFERRED_IDS],
   agencySalienceBoost: 1.35,
@@ -755,6 +768,28 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   },
 
   setAdvisorBackstageEnabled: (advisorBackstageEnabled) => set({ advisorBackstageEnabled }),
+
+  setAdvisorSubView: (advisorSubView) => set({ advisorSubView }),
+
+  simulatePortfolioIrregularOps: () => {
+    set((s) => ({
+      advisorPortfolioTrips: applyPortfolioIrregularOpsWave(s.advisorPortfolioTrips),
+    }));
+    get().pushNotification({
+      title: 'Duty of Care: Irregular Ops Wave',
+      body: '3 active client trips spiked to Critical urgency with pre-solved Supervised Autopilot audibles.',
+      channel: 'system',
+    });
+  },
+
+  updatePortfolioTrip: (updated) =>
+    set((s) => ({
+      advisorPortfolioTrips: s.advisorPortfolioTrips.map((t) =>
+        t.tripId === updated.tripId ? updated : t,
+      ),
+    })),
+
+  resetAdvisorPortfolio: () => set({ advisorPortfolioTrips: INITIAL_ADVISOR_PORTFOLIO }),
 
   setAgencyBranding: (partial) =>
     set((s) => ({ agencyBranding: { ...s.agencyBranding, ...partial } })),

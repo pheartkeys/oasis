@@ -276,6 +276,105 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'set_view_mode',
+    description: 'Switch Oasis between planning, on_trip, and advisor_pro (optionally opening mission_control).',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['planning', 'on_trip', 'advisor_pro'] },
+        advisorSubView: { type: 'string', enum: ['closing_room', 'mission_control'] },
+      },
+    },
+  },
+  {
+    name: 'toggle_vector_map',
+    description: 'Morph On-Trip Execution Mode between Timeline Mosaic and Live Vector Route Map.',
+    inputSchema: {
+      type: 'object',
+      required: ['enabled'],
+      properties: {
+        enabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'set_now_locked',
+    description: 'Toggle mobile/one-handed Now-Locked camera mode centered on the active On-Trip anchor.',
+    inputSchema: {
+      type: 'object',
+      required: ['enabled'],
+      properties: {
+        enabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'simulate_disruption',
+    description: 'Trigger a live or simulated On-Trip disruption and synthesize 2 pre-solved recovery Audibles.',
+    inputSchema: {
+      type: 'object',
+      required: ['kind'],
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['flight_delay_2h45', 'storm_charter', 'venue_closure', 'group_behind_40m'],
+        },
+      },
+    },
+  },
+  {
+    name: 'apply_audible',
+    description: 'Attempt to apply Audible A or B (always enforces Tier 3 human modal confirmation on paid fare deltas).',
+    inputSchema: {
+      type: 'object',
+      required: ['audibleId'],
+      properties: {
+        audibleId: { type: 'string', enum: ['audible_a', 'audible_b'] },
+      },
+    },
+  },
+  {
+    name: 'toggle_advisor_backstage',
+    description: 'Toggle Advisor Pro Backstage HUD vs. sanitized White-Label Client Frontstage preview.',
+    inputSchema: {
+      type: 'object',
+      required: ['enabled'],
+      properties: {
+        enabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'decode_gds_pnr',
+    description: 'Decode raw Sabre, Amadeus, or Travelport PNR text into structured flight/hotel segments.',
+    inputSchema: {
+      type: 'object',
+      required: ['rawText'],
+      properties: {
+        rawText: { type: 'string' },
+        importToDock: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'get_mission_control_alerts',
+    description: 'Return active Duty of Care Mission Control client trips ordered by disruption urgency.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'approve_supervised_autopilot',
+    description: 'Inspect/stage Supervised Autopilot approval (strictly requires human Advisor UI sign-off; blocks autonomous client dispatch).',
+    inputSchema: {
+      type: 'object',
+      required: ['tripId', 'audibleChoice'],
+      properties: {
+        tripId: { type: 'string' },
+        audibleChoice: { type: 'string', enum: ['audible_a', 'audible_b'] },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {

@@ -15,6 +15,11 @@ export function A11yMirror() {
   const camera = useOasisStore((s) => s.camera);
   const viewport = useOasisStore((s) => s.viewport);
   const lodStage = useOasisStore((s) => s.lodStage);
+  const viewMode = useOasisStore((s) => s.viewMode);
+  const advisorSubView = useOasisStore((s) => s.advisorSubView);
+  const activeDisruption = useOasisStore((s) => s.activeDisruption);
+  const offlineMode = useOasisStore((s) => s.offlineMode);
+  const advisorPortfolioTrips = useOasisStore((s) => s.advisorPortfolioTrips);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
@@ -43,9 +48,11 @@ export function A11yMirror() {
       centerX: number;
       centerY: number;
       reason: string;
+      portfolioRole: string;
       upvotes: number;
       vetoes: number;
       pollSummary: string;
+      qrPass: string;
     }> = [];
 
     for (const tile of layout.tiles) {
@@ -79,9 +86,11 @@ export function A11yMirror() {
           centerX: rect.x + rect.width / 2,
           centerY: rect.y + rect.height / 2,
           reason: rect.scoreReasons[0] ?? '',
+          portfolioRole: rect.portfolioRole ?? 'core_fit',
           upvotes: vote?.upvotes.length ?? 0,
           vetoes: vote?.vetoes.length ?? 0,
           pollSummary: activePoll ? `active poll: ${activePoll.question}` : '',
+          qrPass: viewMode === 'on_trip' ? `QR-${item.id.slice(0, 6).toUpperCase()}` : '',
         });
       }
     }
@@ -97,14 +106,25 @@ export function A11yMirror() {
     pollsByItem,
     viewport.height,
     viewport.width,
+    viewMode,
     votesByItem,
   ]);
+
+  const missionAlerts = useMemo(
+    () =>
+      viewMode === 'advisor_pro' && advisorSubView === 'mission_control'
+        ? advisorPortfolioTrips
+            .filter((t) => t.severity !== 'on_time')
+            .sort((a, b) => b.urgencyWeight - a.urgencyWeight)
+        : [],
+    [advisorPortfolioTrips, advisorSubView, viewMode],
+  );
 
   return (
     <div
       role="grid"
-      aria-label={`Oasis 4D Spatial Mosaic — ${visibleEntries.length} visible tiles at ${lodStage}`}
-      aria-rowcount={1}
+      aria-label={`Oasis 4D Spatial Mosaic (${viewMode}${offlineMode ? ' · offline cached' : ''}) — ${visibleEntries.length} visible tiles at ${lodStage}${activeDisruption ? ` · Active Disruption: ${activeDisruption.headline}` : ''}`}
+      aria-rowcount={1 + (missionAlerts.length > 0 ? 1 : 0)}
       aria-colcount={visibleEntries.length}
       className="pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-[0.001]"
     >
@@ -115,7 +135,7 @@ export function A11yMirror() {
             role="gridcell"
             tabIndex={idx === 0 ? 0 : -1}
             data-a11y-item-id={entry.id}
-            aria-label={`${entry.title}, ${entry.location}, $${entry.price.toLocaleString()}, priority rank ${entry.rank}, ${lodStage}, ${entry.upvotes} upvotes, ${entry.vetoes} vetoes${entry.pollSummary ? `, ${entry.pollSummary}` : ''}${entry.reason ? `, ${entry.reason}` : ''}`}
+            aria-label={`${entry.title}, ${entry.location}, $${entry.price.toLocaleString()}, priority rank ${entry.rank}, role ${entry.portfolioRole}, ${lodStage}, ${entry.upvotes} upvotes, ${entry.vetoes} vetoes${entry.qrPass ? `, offline pass ${entry.qrPass}` : ''}${entry.pollSummary ? `, ${entry.pollSummary}` : ''}${entry.reason ? `, ${entry.reason}` : ''}`}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -135,6 +155,20 @@ export function A11yMirror() {
           </div>
         ))}
       </div>
+      {missionAlerts.length > 0 && (
+        <div role="row" aria-label="Mission Control Duty of Care Alerts">
+          {missionAlerts.map((alert) => (
+            <div
+              key={alert.tripId}
+              role="gridcell"
+              data-a11y-mission-id={alert.tripId}
+              aria-label={`Mission Control ${alert.severity}: ${alert.clientName} in ${alert.destination}, urgency ${alert.urgencyWeight.toFixed(1)}, ${alert.disruptionHeadline ?? alert.nextEventLabel}, autopilot ${alert.stagedRecovery.approvalState}`}
+            >
+              {alert.clientName} — {alert.severity}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

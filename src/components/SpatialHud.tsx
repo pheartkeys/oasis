@@ -94,8 +94,11 @@ export function SpatialHud() {
   const offlineMode = useOasisStore((s) => s.offlineMode);
   const activeDisruption = useOasisStore((s) => s.activeDisruption);
   const advisorBackstageEnabled = useOasisStore((s) => s.advisorBackstageEnabled);
+  const advisorSubView = useOasisStore((s) => s.advisorSubView);
+  const advisorPortfolioTrips = useOasisStore((s) => s.advisorPortfolioTrips);
   const agencyBranding = useOasisStore((s) => s.agencyBranding);
   const setAdvisorBackstageEnabled = useOasisStore((s) => s.setAdvisorBackstageEnabled);
+  const setAdvisorSubView = useOasisStore((s) => s.setAdvisorSubView);
   const setAdvisorWorkspaceOpen = useOasisStore((s) => s.setAdvisorWorkspaceOpen);
   const setAdvisorLedgerOpen = useOasisStore((s) => s.setAdvisorLedgerOpen);
   const setOnTripNowMinute = useOasisStore((s) => s.setOnTripNowMinute);
@@ -736,6 +739,43 @@ export function SpatialHud() {
                 <span className="font-semibold text-violet-200 whitespace-nowrap">
                   {agencyBranding.agencyName}
                 </span>
+                <div className="inline-flex items-center rounded-full bg-white/8 p-0.5 border border-white/10">
+                  <button
+                    type="button"
+                    data-testid="toggle-closing-room-btn"
+                    onClick={() => setAdvisorSubView('closing_room')}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                      advisorSubView === 'closing_room'
+                        ? 'bg-violet-500 text-white'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    Closing Room
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-mission-control-btn"
+                    onClick={() => setAdvisorSubView('mission_control')}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                      advisorSubView === 'mission_control'
+                        ? 'bg-rose-500 text-white'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    Mission Control
+                    {advisorPortfolioTrips.filter(
+                      (t) => t.severity === 'critical' || t.severity === 'disrupted',
+                    ).length > 0 && (
+                      <span className="ml-1 rounded-full bg-black/30 px-1 font-mono-tabular">
+                        {
+                          advisorPortfolioTrips.filter(
+                            (t) => t.severity === 'critical' || t.severity === 'disrupted',
+                          ).length
+                        }
+                      </span>
+                    )}
+                  </button>
+                </div>
                 <button
                   type="button"
                   data-testid="hud-toggle-backstage-btn"
