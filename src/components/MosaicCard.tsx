@@ -30,6 +30,8 @@ import {
   X,
 } from 'lucide-react';
 import { VERTICAL_LABELS } from '../data/catalog';
+import type { SalienceDimensionKey, SaliencePolicyVector } from '../intelligence/salienceCompiler';
+import { allocateCardWidgets } from '../intelligence/widgetKnapsack';
 import { bookingGateway } from '../services/bookingGateway';
 import {
   ABOUND_MAINTENANCE_COST_PER_PT,
@@ -61,17 +63,29 @@ interface MosaicCardProps {
   isWatchlisted: boolean;
   isInCompareTray?: boolean;
   atGridCap?: boolean;
+  saliencePolicy?: SaliencePolicyVector;
+  hasActivePoll?: boolean;
   onCardClick: (item: TravelItem, rect: LayoutRect) => void;
   onQuickPin: (item: TravelItem) => void;
   onToggleWatchlist: (itemId: string) => void;
   onToggleCompare?: (itemId: string) => void;
+  onSteerSalience?: (dimension: SalienceDimensionKey, delta: number, label: string) => void;
+  onImplicitSignal?: (dimension: SalienceDimensionKey, direction: number) => void;
   onHoverChange?: (itemId: string | null) => void;
   // Optional multiplayer overlays injected in Phase 3B/3D
   voteSummarySlot?: React.ReactNode;
   threadSlot?: React.ReactNode;
 }
 
-function Interactive14DaySparkline({ curve, basePrice }: { curve: DateFlexPoint[]; basePrice: number }) {
+function Interactive14DaySparkline({
+  curve,
+  basePrice,
+  onScrub,
+}: {
+  curve: DateFlexPoint[];
+  basePrice: number;
+  onScrub?: () => void;
+}) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   if (curve.length < 2) return null;
 
@@ -108,7 +122,10 @@ function Interactive14DaySparkline({ curve, basePrice }: { curve: DateFlexPoint[
               key={pt.offsetDays}
               type="button"
               aria-label={`${pt.label}: $${pt.price}`}
-              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseEnter={() => {
+                setHoveredIdx(idx);
+                onScrub?.();
+              }}
               onMouseLeave={() => setHoveredIdx(null)}
               style={{ height: `${pct}%` }}
               className={`flex-1 rounded-t-[2px] transition-colors cursor-pointer ${
@@ -213,16 +230,22 @@ export const MosaicCard = React.memo(function MosaicCard({
   isWatchlisted,
   isInCompareTray = false,
   atGridCap = false,
+  saliencePolicy,
+  hasActivePoll = false,
   onCardClick,
   onQuickPin,
   onToggleWatchlist,
   onToggleCompare,
+  onSteerSalience,
+  onImplicitSignal,
   onHoverChange,
   voteSummarySlot,
   threadSlot,
 }: MosaicCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [photoIdx, setPhotoIdx] = useState(0);
+  const dwellTimerRef = useRef<number | null>(null);
+  const scrubRecordedRef = useRef(false);
 
   const gallery = item.galleryUrls && item.galleryUrls.length > 0 ? item.galleryUrls : [item.imageUrl];
   const activePhotoUrl = gallery[photoIdx % gallery.length] ?? item.imageUrl;
@@ -247,6 +270,28 @@ export const MosaicCard = React.memo(function MosaicCard({
   const showLod2A = rank >= 2;
   const showLod2B = rank >= 3;
 
+  // Sub-Card Pixel-Knapsack Solver: packs only the highest utility-per-pixel widgets for active context
+  const knapsack = useMemo(() => {
+    if (!saliencePolicy || !showLod2A) return null;
+    return allocateCardWidgets(widthPx, heightPx, cardStage, item, saliencePolicy, {
+      hasActivePoll,
+    });
+  }, [cardStage, hasActivePoll, heightPx, item, saliencePolicy, showLod2A, widthPx]);
+
+  const hasWidget = (id: Parameters<Set<string>['has']>[0]): boolean => {
+    if (!knapsack) return true;
+    return knapsack.widgetIds.has(id as never);
+  };
+
+  const primaryAttrDimension: SalienceDimensionKey =
+    rect.attributions?.[0]?.dimension ?? (item.ring === 1 ? 'pointEfficiency' : 'effectiveCost');
+
+  useEffect(() => {
+    return () => {
+      if (dwellTimerRef.current !== null) window.clearTimeout(dwellTimerRef.current);
+    };
+  }, []);
+
   const displayPrice = effectiveCostMode ? item.effectiveCost : item.price;
   const savings = Math.max(0, item.price - item.effectiveCost);
 
@@ -257,12 +302,34 @@ export const MosaicCard = React.memo(function MosaicCard({
         ? { label: 'Bonvoy Bridge', cls: 'bg-sky-400/85 text-black' }
         : { label: 'Open Market', cls: 'bg-white/12 text-zinc-200 border border-white/15' };
 
+  const portfolioPill =
+    rect.portfolioRole === 'pareto_contrast'
+      ? { label: 'Pareto Contrast', cls: 'bg-indigo-500/85 text-white border border-indigo-300/40' }
+      : rect.portfolioRole === 'opportunity_probe'
+        ? { label: 'Opportunity', cls: 'bg-teal-400/90 text-black border border-teal-200/40' }
+        : null;
+
   return (
     <article
       data-item-id={item.id}
       data-lod-stage={cardStage}
-      onMouseEnter={() => onHoverChange?.(item.id)}
-      onMouseLeave={() => onHoverChange?.(null)}
+      data-portfolio-role={rect.portfolioRole ?? 'core_fit'}
+      onMouseEnter={() => {
+        onHoverChange?.(item.id);
+        if (onImplicitSignal && showLod1) {
+          if (dwellTimerRef.current !== null) window.clearTimeout(dwellTimerRef.current);
+          dwellTimerRef.current = window.setTimeout(() => {
+            onImplicitSignal(primaryAttrDimension, 1);
+          }, 1500);
+        }
+      }}
+      onMouseLeave={() => {
+        onHoverChange?.(null);
+        if (dwellTimerRef.current !== null) {
+          window.clearTimeout(dwellTimerRef.current);
+          dwellTimerRef.current = null;
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onCardClick(item, rect);
@@ -324,6 +391,14 @@ export const MosaicCard = React.memo(function MosaicCard({
               {showLod1 && (
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${ringBadge.cls}`}>
                   {ringBadge.label}
+                </span>
+              )}
+              {showLod1 && portfolioPill && (
+                <span
+                  data-testid="portfolio-role-pill"
+                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${portfolioPill.cls}`}
+                >
+                  {portfolioPill.label}
                 </span>
               )}
               {item.isSocialImport && (
@@ -409,8 +484,8 @@ export const MosaicCard = React.memo(function MosaicCard({
             </div>
           </div>
 
-          {/* LOD 2A+: Interactive 4-Photo Scrubbable Filmstrip Controls */}
-          {showLod2A && gallery.length > 1 && heightPx >= 260 && (
+          {/* LOD 2A+: Knapsack-gated Interactive 4-Photo Scrubbable Filmstrip Controls */}
+          {showLod2A && gallery.length > 1 && heightPx >= 260 && hasWidget('ScrubbablePhotoStrip') && (
             <div
               onClick={(e) => e.stopPropagation()}
               className="flex items-center justify-between gap-1.5"
@@ -446,13 +521,54 @@ export const MosaicCard = React.memo(function MosaicCard({
 
         {/* BOTTOM PROGRESSIVE CONTENT STACK (Crisp 11px-16px screen-space typography, adaptive to card height) */}
         <div className="flex flex-col gap-1.5 min-h-0 overflow-hidden">
-        {/* LOD 2A+: "Why this tile is big" attribution pill */}
-        {showLod2A && (
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-amber-400/18 px-2 py-0.5 text-[10px] font-medium text-amber-200 border border-amber-400/35 backdrop-blur-md">
-              <Sparkles className="h-2.5 w-2.5 shrink-0 text-amber-300" />
-              <span className="truncate">{rect.scoreReasons[0]}</span>
-            </span>
+        {/* LOD 2A+: 1-Tap Attribution Steering Bar ("Why this tile is big" + / x nudges) */}
+        {showLod2A && hasWidget('AttributionSteeringBar') && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex flex-wrap items-center gap-1"
+          >
+            {(rect.attributions && rect.attributions.length > 0
+              ? rect.attributions.slice(0, showLod2B ? 2 : 1)
+              : [
+                  {
+                    key: 'fallback-attr',
+                    label: rect.scoreReasons[0] ?? 'Top Goal Fit',
+                    dimension: primaryAttrDimension,
+                    weightShare: 0.5,
+                  },
+                ]
+            ).map((chip) => (
+              <span
+                key={chip.key}
+                data-testid={`attr-chip-${chip.dimension}`}
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-400/18 pl-2 pr-1 py-0.5 text-[10px] font-medium text-amber-200 border border-amber-400/35 backdrop-blur-md"
+              >
+                <Sparkles className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+                <span className="truncate max-w-[140px]">{chip.label}</span>
+                {onSteerSalience && (
+                  <span className="inline-flex items-center gap-0.5 border-l border-amber-400/30 pl-1 ml-0.5">
+                    <button
+                      type="button"
+                      title={`Boost ${chip.label} (+0.15)`}
+                      aria-label={`Boost ${chip.dimension}`}
+                      onClick={() => onSteerSalience(chip.dimension, 0.15, chip.label)}
+                      className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500/30 hover:bg-emerald-400 text-emerald-100 hover:text-black transition cursor-pointer"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={`De-emphasize ${chip.label} (-0.15)`}
+                      aria-label={`De-emphasize ${chip.dimension}`}
+                      onClick={() => onSteerSalience(chip.dimension, -0.15, chip.label)}
+                      className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-500/30 hover:bg-rose-400 text-rose-100 hover:text-black transition cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                )}
+              </span>
+            ))}
           </div>
         )}
 
@@ -502,12 +618,12 @@ export const MosaicCard = React.memo(function MosaicCard({
           </div>
         )}
 
-        {/* Optional Multiplayer Vote & Thread Slots (Phases 3B / 3D) */}
+        {/* Optional Multiplayer Vote & Knapsack-Gated Thread/Poll Slots (Phases 3B / 3D / 3G) */}
         {voteSummarySlot}
-        {threadSlot}
+        {(!showLod2B || hasWidget('InlineMicroPoll')) && threadSlot}
 
-        {/* LOD 2A+: 2-line editorial summary + Interactive 14-day Date-Flex Sparkline */}
-        {showLod2A && viewMode !== 'on_trip' && (!showLod2B || heightPx >= 460) && (
+        {/* LOD 2A+: 2-line editorial summary + Knapsack-Gated Interactive 14-day Date-Flex Sparkline */}
+        {showLod2A && viewMode !== 'on_trip' && (!showLod2B || heightPx >= 480) && (
           <p className="line-clamp-2 text-[11.5px] leading-snug text-zinc-200/90">
             {item.summary}
           </p>
@@ -525,41 +641,81 @@ export const MosaicCard = React.memo(function MosaicCard({
           </div>
         )}
 
-        {showLod2A && item.dateFlexCurve && (!showLod2B || heightPx >= 390) && (
-          <Interactive14DaySparkline curve={item.dateFlexCurve} basePrice={item.price} />
+        {showLod2A && item.dateFlexCurve && hasWidget('DateFlexSparkline') && (
+          <Interactive14DaySparkline
+            curve={item.dateFlexCurve}
+            basePrice={item.price}
+            onScrub={() => {
+              if (!scrubRecordedRef.current && onImplicitSignal) {
+                scrubRecordedRef.current = true;
+                onImplicitSignal('effectiveCost', 1);
+              }
+            }}
+          />
         )}
 
-        {/* LOD 2B: Interactive Mini Vector Map + Dual Valuation Mini-Ledger + Trait Physics Badges */}
+        {/* LOD 2A/2B: Knapsack-Gated MVC Split-Stay Pill */}
+        {showLod2A && item.ring === 1 && item.aboundVilla && hasWidget('MvcSplitStayPill') && (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/18 border border-amber-400/40 px-2 py-1 text-[10px] text-amber-100">
+            <span className="font-semibold">
+              Sun–Thu {item.aboundVilla.sunThuPtsPerNight} vs Fri–Sat {item.aboundVilla.friSatPtsPerNight} pts/nt
+            </span>
+            <span className="font-mono-tabular text-amber-300">
+              ${ABOUND_MAINTENANCE_COST_PER_PT}/pt
+            </span>
+          </div>
+        )}
+
+        {/* LOD 2B: Knapsack-Packed Micro-Widgets (Mini Map, Dual Valuation, Trait Physics, Equity/Spread) */}
         {showLod2B && (
           <div className="space-y-1.5 pt-0.5">
-            {item.miniMap && heightPx >= 430 && <InteractiveMiniVectorMap map={item.miniMap} />}
+            {item.miniMap && hasWidget('MiniNeighborhoodMap') && (
+              <InteractiveMiniVectorMap map={item.miniMap} />
+            )}
 
             {/* Dual Valuation Mini-Ledger */}
-            <div className="rounded-lg bg-black/65 border border-white/10 px-2.5 py-1.5 text-[10.5px]">
-              {item.ring === 1 && item.aboundVilla ? (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-amber-200 font-medium">
-                    Sun–Thu {item.aboundVilla.sunThuPtsPerNight} vs Fri–Sat{' '}
-                    {item.aboundVilla.friSatPtsPerNight} pts/nt
+            {hasWidget('DualValuationLedger') && (
+              <div className="rounded-lg bg-black/65 border border-white/10 px-2.5 py-1.5 text-[10.5px]">
+                {item.ring === 1 && item.aboundVilla ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-amber-200 font-medium">
+                      FIFO Burn · 5-Nt Sun–Thu Arbitrage
+                    </span>
+                    <span className="font-mono-tabular text-emerald-300 font-semibold">
+                      Net ${item.effectiveCost.toLocaleString()}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">
+                      Cash <span className="font-mono-tabular text-zinc-200">${item.price.toLocaleString()}</span>
+                    </span>
+                    <span className="font-mono-tabular font-semibold text-emerald-300">
+                      Net ${item.effectiveCost.toLocaleString()} (-${savings.toLocaleString()})
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Knapsack-Gated Multi-Origin Spread / Villa Bedroom Equity Badges */}
+            {(hasWidget('MultiOriginSpreadBadge') || hasWidget('VillaBedroomEquityBadge')) && (
+              <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                {hasWidget('MultiOriginSpreadBadge') && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-400/35 px-2 py-0.5 text-indigo-200">
+                    <Plane className="h-2.5 w-2.5" /> Multi-Origin Sync ≤90m
                   </span>
-                  <span className="font-mono-tabular text-zinc-300">
-                    ${ABOUND_MAINTENANCE_COST_PER_PT}/pt dues
+                )}
+                {hasWidget('VillaBedroomEquityBadge') && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/18 border border-amber-400/35 px-2 py-0.5 text-amber-200">
+                    <Users className="h-2.5 w-2.5" /> Fair Bedroom Equity Split
                   </span>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400">
-                    Cash <span className="font-mono-tabular text-zinc-200">${item.price.toLocaleString()}</span>
-                  </span>
-                  <span className="font-mono-tabular font-semibold text-emerald-300">
-                    Net ${item.effectiveCost.toLocaleString()} (-${savings.toLocaleString()})
-                  </span>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Trait Physics Verification Badges */}
-            {item.traitPhysics && (
+            {item.traitPhysics && hasWidget('TraitPhysicsRow') && (
               <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
                 <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-400/30 px-2 py-0.5 text-sky-200">
                   <Wifi className="h-2.5 w-2.5" /> {item.traitPhysics.wifiMbps} Mbps

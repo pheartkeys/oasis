@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   Award,
   Briefcase,
   Compass,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
+import { attentionGovernor } from '../intelligence/attentionGovernor';
 import { LOD_STAGE_META } from '../utils/lod';
 import { findFocalRectAtWorldPoint } from './SpatialCanvas';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
@@ -80,7 +82,16 @@ export function SpatialHud() {
   const compareTrayIds = useOasisStore((s) => s.compareTrayIds);
   const zoomDetentProgress = useOasisStore((s) => s.zoomDetentProgress);
   const zoomDetentLabel = useOasisStore((s) => s.zoomDetentLabel);
+  const saliencePolicy = useOasisStore((s) => s.saliencePolicy);
+  const emaTendencies = useOasisStore((s) => s.emaTendencies);
+  const userWeightNudges = useOasisStore((s) => s.userWeightNudges);
+  const snoozedAlertRevision = useOasisStore((s) => s.snoozedAlertRevision);
+  const voiceListening = useOasisStore((s) => s.voiceListening);
+  const resetLearnedTendencies = useOasisStore((s) => s.resetLearnedTendencies);
+  const snoozeWatcherAlert = useOasisStore((s) => s.snoozeWatcherAlert);
+  const pushNotification = useOasisStore((s) => s.pushNotification);
   const layout = useOasisStore((s) => s.layout);
+  const [salienceOpen, setSalienceOpen] = useState(false);
   const xAxis = useOasisStore((s) => s.xAxis);
   const yAxis = useOasisStore((s) => s.yAxis);
   const effectiveCostMode = useOasisStore((s) => s.effectiveCostMode);
@@ -131,15 +142,32 @@ export function SpatialHud() {
     (o) => o.overlayId === 'partner:mvc_abound',
   );
 
-  const watcherAlerts = useMemo(
-    () =>
-      evaluateProactiveWatchers({
-        tripDna,
-        tripDock,
-        catalogById: TRAVEL_CATALOG_BY_ID,
-      }),
-    [tripDna, tripDock],
-  );
+  const watcherAlerts = useMemo(() => {
+    void snoozedAlertRevision;
+    const raw = evaluateProactiveWatchers({
+      tripDna,
+      tripDock,
+      catalogById: TRAVEL_CATALOG_BY_ID,
+    });
+    return attentionGovernor.gateAmbientAlerts(raw, {
+      isVoiceActive: voiceListening,
+    });
+  }, [snoozedAlertRevision, tripDna, tripDock, voiceListening]);
+
+  const runwayLabel =
+    saliencePolicy.runwayMode === 'long_horizon_scarcity'
+      ? 'Long Scarcity (>270d)'
+      : saliencePolicy.runwayMode === 'mid_horizon_cliff'
+        ? 'Mid Cliff (30–90d)'
+        : saliencePolicy.runwayMode === 'crisis_triage'
+          ? 'Crisis Triage (<24h)'
+          : 'Express Runway';
+
+  const learnedNudgeCount = useMemo(() => {
+    const emaActive = Object.values(emaTendencies).filter((v) => Math.abs(v) > 0.005).length;
+    const userActive = Object.values(userWeightNudges).filter((v) => Math.abs(v) > 0.005).length;
+    return emaActive + userActive;
+  }, [emaTendencies, userWeightNudges]);
   const setFocusedItem = useOasisStore((s) => s.setFocusedItem);
   const openCompareOverlay = useOasisStore((s) => s.openCompareOverlay);
   const closeCompareOverlay = useOasisStore((s) => s.closeCompareOverlay);
@@ -441,8 +469,97 @@ export function SpatialHud() {
           </div>
         </div>
 
-        {(aboundOverlay || scopedRegion) && (
+        {(aboundOverlay || scopedRegion || true) && (
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* Compact Salience & Portfolio Mix Pill */}
+            <div className="pointer-events-auto relative">
+              <button
+                type="button"
+                data-testid="salience-portfolio-pill"
+                onClick={() => setSalienceOpen((v) => !v)}
+                className={`oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-medium border transition cursor-pointer ${
+                  salienceOpen
+                    ? 'border-indigo-400/70 text-indigo-200'
+                    : 'border-white/12 text-zinc-200 hover:border-indigo-400/50'
+                }`}
+              >
+                <Activity className="h-3 w-3 text-indigo-300" />
+                <span className="font-semibold text-white">{runwayLabel}</span>
+                <span className="font-mono-tabular text-[9.5px] text-zinc-400 border-l border-white/12 pl-1.5">
+                  Fit {Math.round(saliencePolicy.portfolioQuotas.coreFitRatio * 100)}% · Contrast{' '}
+                  {Math.round(saliencePolicy.portfolioQuotas.paretoContrastRatio * 100)}% · Probe{' '}
+                  {Math.round(saliencePolicy.portfolioQuotas.opportunityProbeRatio * 100)}%
+                </span>
+                {learnedNudgeCount > 0 && (
+                  <span className="rounded-full bg-indigo-500/35 px-1.5 text-[9.5px] font-mono-tabular text-indigo-200">
+                    {learnedNudgeCount} steered
+                  </span>
+                )}
+              </button>
+
+              {salienceOpen && (
+                <div className="oasis-glass absolute left-0 top-9 z-40 w-80 rounded-2xl p-3.5 space-y-2.5 text-xs border border-indigo-400/35">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold text-white">Salience &amp; MMR Portfolio</div>
+                      <div className="text-[10px] text-zinc-400">
+                        Runway: {runwayLabel} · Enclave-Sanitized Policy
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close Salience popover"
+                      onClick={() => setSalienceOpen(false)}
+                      className="rounded-full p-1 text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                    <div className="rounded-lg bg-emerald-500/15 border border-emerald-400/30 p-1.5">
+                      <div className="text-zinc-400">Core Fit</div>
+                      <div className="font-mono-tabular font-bold text-emerald-300">
+                        {Math.round(saliencePolicy.portfolioQuotas.coreFitRatio * 100)}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-indigo-500/15 border border-indigo-400/30 p-1.5">
+                      <div className="text-zinc-400">Contrast</div>
+                      <div className="font-mono-tabular font-bold text-indigo-200">
+                        {Math.round(saliencePolicy.portfolioQuotas.paretoContrastRatio * 100)}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-teal-500/15 border border-teal-400/30 p-1.5">
+                      <div className="text-zinc-400">Probe</div>
+                      <div className="font-mono-tabular font-bold text-teal-200">
+                        {Math.round(saliencePolicy.portfolioQuotas.opportunityProbeRatio * 100)}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10.5px] text-zinc-400 pt-1 border-t border-white/10">
+                    <span>
+                      Cash Runway: {Math.round(saliencePolicy.runwayWeights.cashCommittedRatio * 100)}% committed
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetLearnedTendencies();
+                        pushNotification({
+                          title: 'Learned Tendencies Reset',
+                          body: 'Cleared implicit EMA tendencies and explicit attribution steering nudges.',
+                          channel: 'system',
+                        });
+                      }}
+                      className="rounded-full bg-white/10 hover:bg-amber-400 hover:text-black px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition cursor-pointer"
+                    >
+                      Reset Learned Tendencies
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {aboundOverlay && (
               <div className="pointer-events-auto oasis-glass flex items-center gap-1 rounded-full p-0.5 border border-amber-400/45">
                 <span className="px-2 text-[10px] font-bold text-amber-300 whitespace-nowrap">
@@ -1004,27 +1121,29 @@ export function SpatialHud() {
           </div>
         )}
 
-        {/* Calm Proactive Concierge Opportunity & Cliff Pills */}
+        {/* Attention-Governed Proactive Concierge Opportunity & Cliff Pills (strictly <= 2 ambient) */}
         {watcherAlerts.length > 0 && (
           <div className="pointer-events-auto flex flex-col gap-1.5 w-80">
-            {watcherAlerts.slice(0, 2).map((alert) => (
-              <button
+            {watcherAlerts.map((alert) => (
+              <div
                 key={alert.id}
-                type="button"
-                onClick={() => {
-                  if (alert.suggestedQuery) {
-                    setSearchQuery(alert.suggestedQuery);
-                  } else {
-                    setLoyaltyModalOpen(true);
-                  }
-                }}
-                className={`oasis-glass flex items-start justify-between gap-2 rounded-xl px-3.5 py-2 text-left text-xs border transition cursor-pointer ${
+                className={`oasis-glass flex items-start justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs border transition ${
                   alert.severity === 'urgent'
                     ? 'border-amber-400/70 hover:border-amber-300'
                     : 'border-emerald-400/40 hover:border-emerald-300'
                 }`}
               >
-                <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (alert.suggestedQuery) {
+                      setSearchQuery(alert.suggestedQuery);
+                    } else {
+                      setLoyaltyModalOpen(true);
+                    }
+                  }}
+                  className="min-w-0 flex-1 text-left cursor-pointer"
+                >
                   <div className="flex items-center gap-1.5 font-semibold text-amber-200">
                     <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
                     <span className="truncate">{alert.title}</span>
@@ -1032,11 +1151,22 @@ export function SpatialHud() {
                   <p className="mt-0.5 line-clamp-2 text-[10.5px] text-zinc-300">
                     {alert.summary}
                   </p>
+                </button>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Snooze ${alert.title}`}
+                    title="Snooze alert for 15m"
+                    onClick={() => snoozeWatcherAlert(alert.id)}
+                    className="rounded-full p-0.5 text-zinc-500 hover:bg-white/10 hover:text-zinc-200 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                  <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200">
+                    {alert.actionLabel}
+                  </span>
                 </div>
-                <span className="shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200">
-                  {alert.actionLabel}
-                </span>
-              </button>
+              </div>
             ))}
           </div>
         )}

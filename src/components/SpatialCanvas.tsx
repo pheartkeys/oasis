@@ -80,6 +80,7 @@ export function SpatialCanvas() {
   const zoomDetentProgress = useOasisStore((s) => s.zoomDetentProgress);
   const zoomDetentLabel = useOasisStore((s) => s.zoomDetentLabel);
   const zoomDetentCursor = useOasisStore((s) => s.zoomDetentCursor);
+  const saliencePolicy = useOasisStore((s) => s.saliencePolicy);
   const focusedItemId = useOasisStore((s) => s.focusedItemId);
   const focusedLod = useOasisStore((s) => s.focusedLod);
   const pendingGlide = useOasisStore((s) => s.pendingGlide);
@@ -88,6 +89,7 @@ export function SpatialCanvas() {
 
   const peers = useMultiplayerStore((s) => s.peers);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
+  const pollsByItem = useMultiplayerStore((s) => s.pollsByItem);
   const localUser = useMultiplayerStore((s) => s.localUser);
   const castVote = useMultiplayerStore((s) => s.castVote);
   const setFollowingPeerId = useMultiplayerStore((s) => s.setFollowingPeerId);
@@ -103,6 +105,8 @@ export function SpatialCanvas() {
   const openCompareOverlay = useOasisStore((s) => s.openCompareOverlay);
   const closeCompareOverlay = useOasisStore((s) => s.closeCompareOverlay);
   const setZoomDetent = useOasisStore((s) => s.setZoomDetent);
+  const nudgeSalienceWeight = useOasisStore((s) => s.nudgeSalienceWeight);
+  const recordImplicitSignal = useOasisStore((s) => s.recordImplicitSignal);
   const setHoveredItemId = useOasisStore((s) => s.setHoveredItemId);
   const pinToTrip = useOasisStore((s) => s.pinToTrip);
   const requestCameraGlide = useOasisStore((s) => s.requestCameraGlide);
@@ -1242,10 +1246,25 @@ export function SpatialCanvas() {
                   isWatchlisted={watchlistSet.has(rect.id)}
                   isInCompareTray={compareTraySet.has(rect.id)}
                   atGridCap={atGridCap}
+                  saliencePolicy={saliencePolicy}
+                  hasActivePoll={(pollsByItem[rect.id]?.length ?? 0) > 0}
                   onCardClick={handleCardClick}
                   onQuickPin={handleQuickPin}
                   onToggleWatchlist={toggleWatchlist}
-                  onToggleCompare={toggleCompareTrayItem}
+                  onToggleCompare={(id) => {
+                    toggleCompareTrayItem(id);
+                    const topDim = rect.attributions?.[0]?.dimension ?? 'effectiveCost';
+                    recordImplicitSignal(topDim, 1);
+                  }}
+                  onSteerSalience={(dim, delta, label) => {
+                    nudgeSalienceWeight(dim, delta);
+                    pushNotification({
+                      title: delta > 0 ? 'Boosted Preference Signal' : 'De-Emphasized Signal',
+                      body: `${label} (${delta > 0 ? '+' : ''}${Math.round(delta * 100)}%) — mosaic re-weighting live.`,
+                      channel: 'system',
+                    });
+                  }}
+                  onImplicitSignal={recordImplicitSignal}
                   onHoverChange={setHoveredItemId}
                   voteSummarySlot={voteSummarySlot}
                   threadSlot={<CardThreadPanel itemId={item.id} stage={cardStage} />}

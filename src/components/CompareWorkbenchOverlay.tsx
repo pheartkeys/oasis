@@ -56,6 +56,7 @@ export function CompareWorkbenchOverlay({
   const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
   const compareItemIds = useOasisStore((s) => s.compareItemIds);
   const items = useOasisStore((s) => s.items);
+  const layout = useOasisStore((s) => s.layout);
   const tripDna = useOasisStore((s) => s.tripDna);
   const swapCompareItem = useOasisStore((s) => s.swapCompareItem);
   const pinToTrip = useOasisStore((s) => s.pinToTrip);
@@ -178,6 +179,10 @@ export function CompareWorkbenchOverlay({
       const aboundPtsNeeded =
         arbitrage && arbitrage.length > 0 ? arbitrage[0].clubPointsRequired : null;
       const walkMin = item.miniMap?.walkMin ?? Math.round(item.distanceToCenterMi * 14);
+      const layoutRect = layout.rectsById[item.id];
+      const salienceScore = layoutRect?.priorityScore ?? item.basePriority;
+      const attributions = layoutRect?.attributions ?? [];
+      const portfolioRole = layoutRect?.portfolioRole ?? 'core_fit';
 
       return {
         item,
@@ -188,8 +193,14 @@ export function CompareWorkbenchOverlay({
         arbitrage,
         aboundPtsNeeded,
         walkMin,
+        salienceScore,
+        attributions,
+        portfolioRole,
       };
     });
+
+    const sortedSalience = [...perItem].sort((a, b) => b.salienceScore - a.salienceScore);
+    const topSalienceId = sortedSalience[0].item.id;
 
     // Compute automatic winner/delta metrics
     const sortedNet = [...perItem].sort((a, b) => a.item.effectiveCost - b.item.effectiveCost);
@@ -223,6 +234,7 @@ export function CompareWorkbenchOverlay({
 
     return {
       perItem,
+      topSalienceId,
       bestNetId,
       netDeltaUsd,
       bestAboundId,
@@ -231,7 +243,7 @@ export function CompareWorkbenchOverlay({
       closerMinDelta,
       strongestConsensusId,
     };
-  }, [comparedItems, memberTier, participants, travelerOrigins, votesByItem]);
+  }, [comparedItems, layout.rectsById, memberTier, participants, travelerOrigins, votesByItem]);
 
   if (!compareOverlayOpen || comparedItems.length < 2 || !analytics) return null;
 
@@ -327,9 +339,9 @@ export function CompareWorkbenchOverlay({
 
         {/* Scrollable Synchronized 6-Row Matrix */}
         <div className="overflow-y-auto p-5 space-y-4">
-          {/* ROW 1: Hero Media, Title, Three-Ring Badge & Live Hold Status */}
+          {/* ROW 1: Hero Media, Title, Three-Ring / Portfolio Role Badge & Live Hold Status */}
           <div className={`grid ${colClass} gap-4`}>
-            {analytics.perItem.map(({ item }) => {
+            {analytics.perItem.map(({ item, portfolioRole }) => {
               const offer = liveOffersById[item.id];
               const holdSec = holdSecById[item.id] ?? 899;
               const ringBadge =
@@ -338,6 +350,12 @@ export function CompareWorkbenchOverlay({
                   : item.ring === 2
                     ? { label: 'Ring 2 · Bonvoy Bridge', cls: 'bg-sky-400 text-black' }
                     : { label: 'Ring 3 · Open Market', cls: 'bg-white/15 text-zinc-100' };
+              const roleBadge =
+                portfolioRole === 'pareto_contrast'
+                  ? { label: 'Pareto Contrast', cls: 'bg-indigo-500/90 text-white' }
+                  : portfolioRole === 'opportunity_probe'
+                    ? { label: 'Opportunity Probe', cls: 'bg-teal-400/90 text-black' }
+                    : { label: 'Core Fit', cls: 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/35' };
 
               return (
                 <div
@@ -355,6 +373,9 @@ export function CompareWorkbenchOverlay({
                     <div className="absolute left-2.5 top-2.5 flex flex-wrap gap-1">
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${ringBadge.cls}`}>
                         {ringBadge.label}
+                      </span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${roleBadge.cls}`}>
+                        {roleBadge.label}
                       </span>
                       <span className="rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-zinc-200 border border-white/15">
                         {VERTICAL_LABELS[item.vertical]}
@@ -413,6 +434,11 @@ export function CompareWorkbenchOverlay({
                     }`}
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {item.id === analytics.topSalienceId && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                          <Sparkles className="h-2.5 w-2.5" /> Top Salience Fit
+                        </span>
+                      )}
                       {isBestNet && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-bold text-black">
                           <Sparkles className="h-2.5 w-2.5" /> Best Net Value -$
@@ -554,23 +580,38 @@ export function CompareWorkbenchOverlay({
             </div>
           </div>
 
-          {/* ROW 5: Group Consensus & Micro-Poll */}
+          {/* ROW 5: Salience Contributors, Group Consensus & Micro-Poll */}
           <div className="space-y-1.5">
             <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
-              Group Consensus (Least-Misery Fit)
+              Salience Contributors &amp; Group Consensus (Least-Misery Fit)
             </div>
             <div className={`grid ${colClass} gap-4`}>
-              {analytics.perItem.map(({ item, upvotes, vetoes, consensus }) => {
+              {analytics.perItem.map(({ item, upvotes, vetoes, consensus, attributions }) => {
                 const isStrongest = item.id === analytics.strongestConsensusId;
                 return (
                   <div
                     key={`cons-${item.id}`}
-                    className={`rounded-xl border p-3 space-y-1.5 text-[11px] ${
+                    className={`rounded-xl border p-3 space-y-2 text-[11px] ${
                       isStrongest
                         ? 'border-amber-400/50 bg-amber-500/10'
                         : 'border-white/10 bg-white/[0.03]'
                     }`}
                   >
+                    {attributions.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {attributions.slice(0, 3).map((chip) => (
+                          <span
+                            key={chip.key}
+                            className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/15 px-2 py-0.5 text-[9.5px] text-zinc-200"
+                          >
+                            <span>{chip.label}</span>
+                            <span className="font-mono-tabular text-amber-300">
+                              {Math.round(chip.weightShare * 100)}%
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-white">
                         <ThumbsUp className="h-3 w-3 text-emerald-300" /> {upvotes} Up · {vetoes} Veto
@@ -597,9 +638,15 @@ export function CompareWorkbenchOverlay({
           {/* ROW 6: Action Row (Swap Candidate, Inspect 360 LOD 4, Pin Winner / Reserve) */}
           <div className={`grid ${colClass} gap-4 pt-2 border-t border-white/10`}>
             {analytics.perItem.map(({ item }) => {
-              const availableSwaps = swapCandidates.filter(
-                (c) => c.id !== item.id && !compareItemIds.includes(c.id),
-              );
+              // Sort Swap Candidates so highest-MMR `pareto_contrast` neighbor appears FIRST!
+              const availableSwaps = swapCandidates
+                .filter((c) => c.id !== item.id && !compareItemIds.includes(c.id))
+                .sort((a, b) => {
+                  const ra = layout.rectsById[a.id]?.portfolioRole === 'pareto_contrast' ? 0 : 1;
+                  const rb = layout.rectsById[b.id]?.portfolioRole === 'pareto_contrast' ? 0 : 1;
+                  if (ra !== rb) return ra - rb;
+                  return (layout.rectsById[b.id]?.priorityScore ?? 0) - (layout.rectsById[a.id]?.priorityScore ?? 0);
+                });
               return (
                 <div
                   key={`act-${item.id}`}
@@ -615,12 +662,17 @@ export function CompareWorkbenchOverlay({
                       }}
                       className="w-full rounded-lg bg-zinc-900 border border-white/15 px-2 py-1 text-[11px] text-zinc-200 focus:border-amber-400/60 focus:outline-none"
                     >
-                      <option value="">Swap Candidate (4–6 visible grid)...</option>
-                      {availableSwaps.map((cand) => (
-                        <option key={cand.id} value={cand.id}>
-                          {cand.title} (${cand.effectiveCost.toLocaleString()})
-                        </option>
-                      ))}
+                      <option value="">Swap Candidate (MMR Pareto Contrast first)...</option>
+                      {availableSwaps.map((cand) => {
+                        const isContrast =
+                          layout.rectsById[cand.id]?.portfolioRole === 'pareto_contrast';
+                        return (
+                          <option key={cand.id} value={cand.id}>
+                            {isContrast ? '★ Pareto Contrast · ' : ''}
+                            {cand.title} (${cand.effectiveCost.toLocaleString()})
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
