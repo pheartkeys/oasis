@@ -8,6 +8,7 @@ import {
   Layers,
   Map as MapIcon,
   Minus,
+  PhoneCall,
   Plus,
   RotateCcw,
   Sliders,
@@ -20,6 +21,7 @@ import {
 import { AXIS_META, TRAVEL_CATALOG_BY_ID } from '../data/catalog';
 import { LOD_STAGE_META, LOD_STAGE_ORDER, type LodStage } from '../utils/lod';
 import { evaluateProactiveWatchers } from '../services/proactiveWatchers';
+import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import type { ParticipantRole } from '../multiplayer/roomSync';
@@ -114,6 +116,8 @@ export function SpatialHud() {
   const setMultiplayerDrawerOpen = useMultiplayerStore((s) => s.setMultiplayerDrawerOpen);
   const setMediatorOpen = useMultiplayerStore((s) => s.setMediatorOpen);
   const toggleSimulateCoPlanners = useMultiplayerStore((s) => s.toggleSimulateCoPlanners);
+  const setConciergeDrawerOpen = useConciergeStore((s) => s.setDrawerOpen);
+  const conciergeDraftCount = useConciergeStore((s) => s.drafts.length);
 
   const aboundOverlay = tripDna.partnerOverlays?.find(
     (o) => o.overlayId === 'partner:mvc_abound',
@@ -367,7 +371,7 @@ export function SpatialHud() {
       </div>
 
       {/* TOP-RIGHT CLUSTER: LOD Badge, Reset View, Trip Constitution, Guide Mode, Minimap */}
-      <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex flex-col items-end gap-2">
+      <div className="pointer-events-none fixed right-4 top-3.5 z-30 flex max-w-[66vw] flex-col items-end gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
           {/* 6-Stage Semantic Zoom Pill + Quick-Jump Buttons */}
           <div className="oasis-glass flex items-center gap-1 rounded-full px-2 py-1">
@@ -471,6 +475,22 @@ export function SpatialHud() {
           >
             <Wallet className="h-3.5 w-3.5 text-emerald-300" />
             <span className="hidden xl:inline">Loyalty</span>
+          </button>
+
+          {/* Outbound Concierge Comms Drawer Trigger */}
+          <button
+            type="button"
+            onClick={() => setConciergeDrawerOpen(true)}
+            title="Outbound Concierge Comms (Voice Hold-Queue, SMS, Email & Tier 1-3 Gates)"
+            className="oasis-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+          >
+            <PhoneCall className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden 2xl:inline">Concierge</span>
+            {conciergeDraftCount > 0 && (
+              <span className="rounded-full bg-amber-400/25 px-1.5 text-[10px] font-mono-tabular text-amber-200">
+                {conciergeDraftCount}
+              </span>
+            )}
           </button>
 
           {/* Drop-In WebRTC Voice Huddle Pill */}

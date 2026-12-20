@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
 import { A11yMirror } from './components/A11yMirror';
 import { CommandPill } from './components/CommandPill';
+import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
 import { GroupMediatorModal } from './components/GroupMediatorModal';
 import { LoyaltyWalletModal } from './components/LoyaltyWalletModal';
 import { ProviderHubModal } from './components/ProviderHubModal';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import { SpatialHud } from './components/SpatialHud';
+import { Tier3ApprovalModal } from './components/Tier3ApprovalModal';
 import { TripDock } from './components/TripDock';
 import { installMcpBridge } from './core/mcpBridge';
 import { useTreemapWorker } from './hooks/useTreemapWorker';
@@ -57,6 +59,8 @@ export function App() {
         splitBlocks={splitBlocks}
         onAddSplitBlock={addSplitBlock}
       />
+      <ConciergeCommsDrawer />
+      <Tier3ApprovalModal />
       <A11yMirror />
     </main>
   );

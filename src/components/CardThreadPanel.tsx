@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { BarChart3, MessageCircle, Plus, Send } from 'lucide-react';
+import type { CardComment, CardPoll } from '../multiplayer/roomSync';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import type { LodStage } from '../utils/lod';
+
+const EMPTY_COMMENTS: CardComment[] = [];
+const EMPTY_POLLS: CardPoll[] = [];
 
 interface CardThreadPanelProps {
   itemId: string;
@@ -18,8 +22,8 @@ const REACTION_EMOJIS = ['🔥', '❤️', '👍'];
  * - LOD 3: Full scrollable discussion thread, emoji reactions, comment & poll composer
  */
 export function CardThreadPanel({ itemId, stage }: CardThreadPanelProps) {
-  const comments = useMultiplayerStore((s) => s.commentsByItem[itemId] ?? []);
-  const polls = useMultiplayerStore((s) => s.pollsByItem[itemId] ?? []);
+  const comments = useMultiplayerStore((s) => s.commentsByItem[itemId] ?? EMPTY_COMMENTS);
+  const polls = useMultiplayerStore((s) => s.pollsByItem[itemId] ?? EMPTY_POLLS);
   const localUser = useMultiplayerStore((s) => s.localUser);
   const addComment = useMultiplayerStore((s) => s.addComment);
   const toggleCommentReaction = useMultiplayerStore((s) => s.toggleCommentReaction);

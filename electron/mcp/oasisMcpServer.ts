@@ -187,6 +187,32 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'stage_outbound_comms',
+    description: 'Stage or execute a Tier 1-3 outbound voice/SMS/email concierge action (Tier 3 always blocks for human modal confirmation).',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId', 'channel', 'actionKind', 'recipient', 'subject', 'body'],
+      properties: {
+        itemId: { type: 'string' },
+        channel: { type: 'string', enum: ['voice', 'sms', 'email'] },
+        actionKind: { type: 'string' },
+        recipient: { type: 'string' },
+        subject: { type: 'string' },
+        body: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'approve_tier3_gate',
+    description: 'Inspect Tier 3 confirmation gate status (autonomous approval is strictly prohibited; human UI click required).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        approved: { type: 'boolean' },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {

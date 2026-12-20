@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Ban, Compass, RotateCcw, ThumbsUp } from 'lucide-react';
 import { commandBus } from '../core/commandBus';
+import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import {
@@ -1087,6 +1088,23 @@ export function SpatialCanvas() {
         onShiftNeighbor={handleShiftNeighbor}
         onContinuousZoomWheel={handleZoomWheelEvent}
         lod3ExtraPanel={(activeItem) => <CardThreadPanel itemId={activeItem.id} stage="LOD 3" />}
+        onConciergeTrigger={(activeItem, channel) => {
+          const cs = useConciergeStore.getState();
+          if (channel === 'voice') {
+            cs.startHoldCall(activeItem);
+          } else {
+            cs.stageOutbound({
+              itemId: activeItem.id,
+              channel,
+              actionKind: channel === 'sms' ? 'vendor_sms' : 'vendor_email',
+              recipient: activeItem.liveInventory.conciergeName,
+              subject: `Guest Preference & Arrival Note — ${activeItem.title}`,
+              body: `Requesting priority room assignment & arrival transfer confirmation for ${activeItem.title}.`,
+              callerSource: 'human_ui',
+            });
+            cs.setDrawerOpen(true);
+          }
+        }}
       />
     </div>
   );

@@ -1,6 +1,9 @@
 import { commandBus } from './commandBus';
 import { parse4DSearchIntent } from './intentParser';
 import { compileAnonymousRoomRule, resolveGroupDeadlock } from '../services/groupMediator';
+import type { AutonomyActionKind } from '../services/autonomyGates';
+import type { OutboundChannel } from '../services/outboundCommsService';
+import { useConciergeStore } from '../store/conciergeStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useOasisStore } from '../store/oasisStore';
 import { LOD_STAGE_META, type LodStage } from '../utils/lod';
@@ -70,6 +73,15 @@ export interface OasisMcpBridge {
     paretoBridgeItemIds: string[];
   };
   set_agent_execution_mode: (args: { mode: 'guide' | 'drive' }) => { ok: boolean; mode: 'guide' | 'drive' };
+  stage_outbound_comms: (args: {
+    itemId: string;
+    channel: OutboundChannel;
+    actionKind: AutonomyActionKind;
+    recipient: string;
+    subject: string;
+    body: string;
+  }) => { ok: boolean; status: string; gateId?: string };
+  approve_tier3_gate: (args: { approved: boolean }) => { ok: boolean; reason?: string };
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -403,6 +415,22 @@ export function createOasisMcpBridge(): OasisMcpBridge {
     set_agent_execution_mode({ mode }) {
       useOasisStore.getState().setAgentExecutionMode(mode);
       return { ok: true, mode };
+    },
+
+    stage_outbound_comms(args) {
+      const mode = useOasisStore.getState().agentExecutionMode;
+      return useConciergeStore.getState().stageOutbound({
+        ...args,
+        callerSource: mode === 'drive' ? 'mcp_drive' : 'mcp_guide',
+      });
+    },
+
+    approve_tier3_gate() {
+      // MCP agents CANNOT self-approve Tier 3 gates — must be clicked by a human in Tier3ApprovalModal!
+      return {
+        ok: false,
+        reason: 'Tier 3 Hard Human Gate cannot be approved via MCP or Drive Mode — explicit human UI click required.',
+      };
     },
   };
 }
