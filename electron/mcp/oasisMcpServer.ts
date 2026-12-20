@@ -234,6 +234,48 @@ export const OASIS_MCP_TOOLS: McpToolDefinition[] = [
     description: 'Close the Head-to-Head Compare Workbench and clear queued compare tray items.',
     inputSchema: { type: 'object', properties: {} },
   },
+  {
+    name: 'get_salience_policy',
+    description: 'Return the active privacy-sanitized SaliencePolicyVector (runway mode, quotas, feature & widget weights).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'nudge_salience_weight',
+    description: 'Apply a bounded explicit steering nudge (+ boost or - de-emphasize) to a salience dimension.',
+    inputSchema: {
+      type: 'object',
+      required: ['dimension', 'delta'],
+      properties: {
+        dimension: {
+          type: 'string',
+          enum: [
+            'effectiveCost',
+            'rating',
+            'durationHours',
+            'avgTempF',
+            'distanceToCenterMi',
+            'perkValue',
+            'pointEfficiency',
+            'wifiMbps',
+            'refundability',
+            'groupConsensus',
+          ],
+        },
+        delta: { type: 'number', minimum: -0.45, maximum: 0.45 },
+      },
+    },
+  },
+  {
+    name: 'explain_tile_salience',
+    description: 'Return deterministic top-3 signed AttributionChips and MMR portfolioRole for a laid-out tile.',
+    inputSchema: {
+      type: 'object',
+      required: ['itemId'],
+      properties: {
+        itemId: { type: 'string' },
+      },
+    },
+  },
 ];
 
 export interface JsonRpcRequest {

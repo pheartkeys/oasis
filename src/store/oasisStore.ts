@@ -3,6 +3,15 @@ import { TRAVEL_CATALOG } from '../data/catalog';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
 import { parse4DSearchIntent } from '../core/intentParser';
 import { createDefaultTripDna, validateTripDna } from '../core/tripDna';
+import { attentionGovernor } from '../intelligence/attentionGovernor';
+import {
+  applyEmaImplicitSignal,
+  applyUserWeightNudge,
+  compileSaliencePolicy,
+  createZeroDimensionRecord,
+  type SalienceDimensionKey,
+  type SaliencePolicyVector,
+} from '../intelligence/salienceCompiler';
 import { computeMaxGridScale, stageToNumericLod, type LodStage } from '../utils/lod';
 import type {
   AxisKey,
@@ -60,6 +69,12 @@ interface OasisStoreState {
   zoomDetentProgress: number;
   zoomDetentLabel: string | null;
   zoomDetentCursor: { x: number; y: number } | null;
+  saliencePolicy: SaliencePolicyVector;
+  emaTendencies: Record<SalienceDimensionKey, number>;
+  userWeightNudges: Record<SalienceDimensionKey, number>;
+  salienceRevision: number;
+  salienceChangeSource: 'user' | 'implicit';
+  snoozedAlertRevision: number;
   xAxis: AxisKey;
   yAxis: AxisKey;
   effectiveCostMode: boolean;
@@ -105,6 +120,16 @@ interface OasisStoreState {
     label: string | null,
     cursor?: { x: number; y: number } | null,
   ) => void;
+  recompileSaliencePolicy: (overrides?: {
+    privateSubmissions?: Array<{ maxPerNightUsd?: number; maxTotalBudgetUsd?: number; restWindowNote?: string }>;
+    vetoedItemIds?: string[];
+    participantCount?: number;
+    source?: 'user' | 'implicit';
+  }) => SaliencePolicyVector;
+  nudgeSalienceWeight: (dimension: SalienceDimensionKey, delta: number) => SaliencePolicyVector;
+  recordImplicitSignal: (dimension: SalienceDimensionKey, direction: number) => void;
+  resetLearnedTendencies: () => void;
+  snoozeWatcherAlert: (alertId: string, cooldownMs?: number) => void;
   requestCameraGlide: (glide: Omit<CameraTargetGlide, 'nonce'>) => void;
   clearPendingGlide: () => void;
   setAxes: (xAxis: AxisKey, yAxis: AxisKey) => void;
@@ -173,6 +198,14 @@ const INITIAL_LOYALTY_WALLET: LoyaltyWalletState = {
 
 const LOCAL_STORAGE_KEY = 'oasis:canonical-room:v1';
 
+const INITIAL_SALIENCE_POLICY: SaliencePolicyVector = compileSaliencePolicy({
+  tripDna: INITIAL_TRIP_DNA,
+  constitution: INITIAL_CONSTITUTION,
+  loyaltyWallet: INITIAL_LOYALTY_WALLET,
+  tripDock: [],
+  effectiveCostMode: false,
+});
+
 const INITIAL_LAYOUT = buildSpatialTreemapLayout({
   requestId: 1,
   items: TRAVEL_CATALOG,
@@ -183,6 +216,7 @@ const INITIAL_LAYOUT = buildSpatialTreemapLayout({
   parsedIntent: null,
   constitution: INITIAL_CONSTITUTION,
   scopedRegion: null,
+  saliencePolicy: INITIAL_SALIENCE_POLICY,
 });
 
 // Center initial camera near the rich heart of the mosaic so hero tiles shine right away
@@ -248,6 +282,12 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
   zoomDetentProgress: 0,
   zoomDetentLabel: null,
   zoomDetentCursor: null,
+  saliencePolicy: INITIAL_SALIENCE_POLICY,
+  emaTendencies: createZeroDimensionRecord(),
+  userWeightNudges: createZeroDimensionRecord(),
+  salienceRevision: 1,
+  salienceChangeSource: 'user',
+  snoozedAlertRevision: 0,
   xAxis: 'price',
   yAxis: 'rating',
   effectiveCostMode: false,
@@ -360,6 +400,100 @@ export const useOasisStore = create<OasisStoreState>((set, get) => ({
       zoomDetentLabel,
       zoomDetentCursor: cursor === undefined ? null : cursor,
     }),
+
+  recompileSaliencePolicy: (overrides) => {
+    const st = get();
+    const nextPolicy = compileSaliencePolicy({
+      tripDna: st.tripDna,
+      constitution: st.tripConstitution,
+      parsedIntent: st.parsedIntent,
+      loyaltyWallet: st.loyaltyWallet,
+      tripDock: st.tripDock,
+      effectiveCostMode: st.effectiveCostMode,
+      privateSubmissions: overrides?.privateSubmissions,
+      vetoedItemIds: overrides?.vetoedItemIds,
+      participantCount: overrides?.participantCount,
+      emaTendencies: st.emaTendencies,
+      userWeightNudges: st.userWeightNudges,
+    });
+    set((s) => ({
+      saliencePolicy: nextPolicy,
+      salienceRevision: s.salienceRevision + 1,
+      salienceChangeSource: overrides?.source ?? 'user',
+    }));
+    return nextPolicy;
+  },
+
+  nudgeSalienceWeight: (dimension, delta) => {
+    const st = get();
+    const nextNudges = applyUserWeightNudge(st.userWeightNudges, dimension, delta);
+    const nextPolicy = compileSaliencePolicy({
+      tripDna: st.tripDna,
+      constitution: st.tripConstitution,
+      parsedIntent: st.parsedIntent,
+      loyaltyWallet: st.loyaltyWallet,
+      tripDock: st.tripDock,
+      effectiveCostMode: st.effectiveCostMode,
+      emaTendencies: st.emaTendencies,
+      userWeightNudges: nextNudges,
+    });
+    set((s) => ({
+      userWeightNudges: nextNudges,
+      saliencePolicy: nextPolicy,
+      salienceRevision: s.salienceRevision + 1,
+      salienceChangeSource: 'user',
+    }));
+    return nextPolicy;
+  },
+
+  recordImplicitSignal: (dimension, direction) => {
+    const st = get();
+    const nextEma = applyEmaImplicitSignal(st.emaTendencies, { dimension, direction });
+    const nextPolicy = compileSaliencePolicy({
+      tripDna: st.tripDna,
+      constitution: st.tripConstitution,
+      parsedIntent: st.parsedIntent,
+      loyaltyWallet: st.loyaltyWallet,
+      tripDock: st.tripDock,
+      effectiveCostMode: st.effectiveCostMode,
+      emaTendencies: nextEma,
+      userWeightNudges: st.userWeightNudges,
+    });
+    set((s) => ({
+      emaTendencies: nextEma,
+      saliencePolicy: nextPolicy,
+      salienceRevision: s.salienceRevision + 1,
+      salienceChangeSource: 'implicit',
+    }));
+  },
+
+  resetLearnedTendencies: () => {
+    const st = get();
+    const zeroEma = createZeroDimensionRecord();
+    const zeroNudges = createZeroDimensionRecord();
+    const nextPolicy = compileSaliencePolicy({
+      tripDna: st.tripDna,
+      constitution: st.tripConstitution,
+      parsedIntent: st.parsedIntent,
+      loyaltyWallet: st.loyaltyWallet,
+      tripDock: st.tripDock,
+      effectiveCostMode: st.effectiveCostMode,
+      emaTendencies: zeroEma,
+      userWeightNudges: zeroNudges,
+    });
+    set((s) => ({
+      emaTendencies: zeroEma,
+      userWeightNudges: zeroNudges,
+      saliencePolicy: nextPolicy,
+      salienceRevision: s.salienceRevision + 1,
+      salienceChangeSource: 'user',
+    }));
+  },
+
+  snoozeWatcherAlert: (alertId, cooldownMs) => {
+    attentionGovernor.snoozeAlert(alertId, cooldownMs);
+    set((s) => ({ snoozedAlertRevision: s.snoozedAlertRevision + 1 }));
+  },
 
   requestCameraGlide: (glide) =>
     set({

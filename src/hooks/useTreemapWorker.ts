@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { buildSpatialTreemapLayout } from '../core/treemapLayout';
+import { attentionGovernor } from '../intelligence/attentionGovernor';
+import { compileSaliencePolicy } from '../intelligence/salienceCompiler';
 import { AntiJumpReflowQueue } from '../multiplayer/consensusLayout';
 import { compileAnonymousRoomRule, isItemMaskedForUser } from '../services/groupMediator';
 import { useMultiplayerStore } from '../store/multiplayerStore';
@@ -25,6 +27,12 @@ export function useTreemapWorker() {
   const tripDna = useOasisStore((s) => s.tripDna);
   const hoveredItemId = useOasisStore((s) => s.hoveredItemId);
   const lodStage = useOasisStore((s) => s.lodStage);
+  const compareOverlayOpen = useOasisStore((s) => s.compareOverlayOpen);
+  const loyaltyWallet = useOasisStore((s) => s.loyaltyWallet);
+  const tripDock = useOasisStore((s) => s.tripDock);
+  const emaTendencies = useOasisStore((s) => s.emaTendencies);
+  const userWeightNudges = useOasisStore((s) => s.userWeightNudges);
+  const salienceChangeSource = useOasisStore((s) => s.salienceChangeSource);
   const consensusViewMode = useMultiplayerStore((s) => s.consensusViewMode);
   const votesByItem = useMultiplayerStore((s) => s.votesByItem);
   const participants = useMultiplayerStore((s) => s.participants);
@@ -68,8 +76,11 @@ export function useTreemapWorker() {
   }, []);
 
   useEffect(() => {
-    antiJumpQueueRef.current?.setInteractionState(hoveredItemId !== null, lodStage);
-  }, [hoveredItemId, lodStage]);
+    antiJumpQueueRef.current?.setInteractionState(
+      hoveredItemId !== null || compareOverlayOpen,
+      lodStage,
+    );
+  }, [compareOverlayOpen, hoveredItemId, lodStage]);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
@@ -107,6 +118,26 @@ export function useTreemapWorker() {
       .filter((m) => isItemMaskedForUser(m.itemId, localUser.userId, surpriseMasks))
       .map((m) => m.itemId);
 
+    const vetoedItemIds = Object.entries(votesByItem)
+      .filter(([, v]) => (v.vetoes?.length ?? 0) > 0)
+      .map(([id]) => id);
+
+    // Speed 1: Compile privacy-sanitized SaliencePolicyVector (< 5ms)
+    const compiledSalience = compileSaliencePolicy({
+      tripDna,
+      constitution: tripConstitution,
+      parsedIntent,
+      loyaltyWallet,
+      tripDock,
+      effectiveCostMode,
+      privateSubmissions,
+      vetoedItemIds,
+      participantCount: Math.max(1, Object.keys(participants).length),
+      emaTendencies,
+      userWeightNudges,
+    });
+    useOasisStore.setState({ saliencePolicy: compiledSalience });
+
     const payload: TreemapWorkerRequest = {
       requestId,
       items,
@@ -124,12 +155,32 @@ export function useTreemapWorker() {
       participantCount: Math.max(1, Object.keys(participants).length),
       anonymousMaxPriceCap: policy.effectiveMaxTotalBudgetUsd,
       hiddenSurpriseItemIds,
+      saliencePolicy: compiledSalience,
     };
 
-    // Anti-Jump Consensus Guard: debounce multiplayer vote-triggered re-layouts by 1600ms
-    // and pause while user hovers a card or inspects LOD 3 / LOD 4.
-    if (isVoteOnlyChange && antiJumpQueueRef.current) {
-      antiJumpQueueRef.current.enqueue(payload);
+    // Attention Governor Reflow Damper: debounce background vote/implicit EMA re-layouts (1600ms)
+    // and freeze geometry while hovering a card or inspecting LOD 3 / LOD 4 / Compare.
+    const isBackgroundUpdate = isVoteOnlyChange || salienceChangeSource === 'implicit';
+    if (isBackgroundUpdate && antiJumpQueueRef.current) {
+      const currentRects = useOasisStore.getState().layout.rectsById;
+      const prevWeights: Record<string, number> = {};
+      for (const [id, r] of Object.entries(currentRects)) prevWeights[id] = r.priorityScore;
+      const decision = attentionGovernor.evaluateReflowDecision({
+        prevWeightsById: prevWeights,
+        nextWeightsById: prevWeights, // batched via queue; hover/LOD3 guard enforced
+        visibleItemIds: Object.keys(currentRects).slice(0, 20),
+        state: {
+          isHoveringCard: hoveredItemId !== null,
+          lodStage,
+          isCompareOpen: compareOverlayOpen,
+          isUserInitiated: false,
+        },
+      });
+      if (decision.reason === 'frozen_interaction' || isVoteOnlyChange || salienceChangeSource === 'implicit') {
+        antiJumpQueueRef.current.enqueue(payload);
+      } else {
+        dispatchPayloadNow(payload);
+      }
     } else {
       dispatchPayloadNow(payload);
     }
@@ -137,17 +188,23 @@ export function useTreemapWorker() {
     canvasScope,
     consensusViewMode,
     effectiveCostMode,
+    emaTendencies,
     items,
+    loyaltyWallet,
     nextLayoutRequestId,
     parsedIntent,
     participants,
     partnerOverlayActive,
     privateSubmissions,
+    salienceChangeSource,
     scopedRegion,
     searchMode,
     setLayoutResult,
     surpriseMasks,
     tripConstitution,
+    tripDna,
+    tripDock,
+    userWeightNudges,
     voteRevision,
     votesByItem,
     xAxis,

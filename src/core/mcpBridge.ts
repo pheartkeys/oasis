@@ -1,5 +1,12 @@
 import { commandBus } from './commandBus';
 import { parse4DSearchIntent } from './intentParser';
+import {
+  sanitizePolicyForBoundary,
+  type AttributionChip,
+  type PortfolioRole,
+  type SalienceDimensionKey,
+  type SaliencePolicyVector,
+} from '../intelligence/salienceCompiler';
 import { compileAnonymousRoomRule, resolveGroupDeadlock } from '../services/groupMediator';
 import type { AutonomyActionKind } from '../services/autonomyGates';
 import type { OutboundChannel } from '../services/outboundCommsService';
@@ -84,6 +91,19 @@ export interface OasisMcpBridge {
   approve_tier3_gate: (args: { approved: boolean }) => { ok: boolean; reason?: string };
   compare_items: (args: { itemIds: string[] }) => { ok: boolean; itemIds: string[]; reason?: string };
   clear_compare: () => { ok: boolean };
+  get_salience_policy: () => { ok: boolean; policy: SaliencePolicyVector };
+  nudge_salience_weight: (args: {
+    dimension: SalienceDimensionKey;
+    delta: number;
+  }) => { ok: boolean; policy?: SaliencePolicyVector; reason?: string };
+  explain_tile_salience: (args: { itemId: string }) => {
+    ok: boolean;
+    itemId: string;
+    priorityScore?: number;
+    portfolioRole?: PortfolioRole;
+    attributions?: AttributionChip[];
+    reason?: string;
+  };
 }
 
 const LOD_TARGET_SCALES: Record<LodLevel, number> = {
@@ -469,6 +489,43 @@ export function createOasisMcpBridge(): OasisMcpBridge {
         store.clearCompareTray();
       });
       return { ok: decision.accepted };
+    },
+
+    get_salience_policy() {
+      const policy = sanitizePolicyForBoundary(useOasisStore.getState().saliencePolicy);
+      return { ok: true, policy };
+    },
+
+    nudge_salience_weight({ dimension, delta }) {
+      let updated: SaliencePolicyVector | undefined;
+      const decision = commandBus.dispatch(
+        'ai_mcp',
+        'UI_TOGGLE',
+        () => {
+          updated = useOasisStore.getState().nudgeSalienceWeight(dimension, delta);
+          useOasisStore.getState().pushNotification({
+            title: 'MCP: Salience Steered',
+            body: `${delta >= 0 ? 'Boosted' : 'De-emphasized'} ${dimension} (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`,
+            channel: 'mcp',
+          });
+        },
+        { dimension, delta },
+      );
+      return { ok: decision.accepted, policy: updated, reason: decision.reason };
+    },
+
+    explain_tile_salience({ itemId }) {
+      const rect = useOasisStore.getState().layout.rectsById[itemId];
+      if (!rect) {
+        return { ok: false, itemId, reason: `Tile "${itemId}" not found in active layout` };
+      }
+      return {
+        ok: true,
+        itemId,
+        priorityScore: rect.priorityScore,
+        portfolioRole: rect.portfolioRole ?? 'core_fit',
+        attributions: rect.attributions ?? [],
+      };
     },
   };
 }

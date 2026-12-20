@@ -1,3 +1,9 @@
+import type {
+  AttributionChip,
+  PortfolioRole,
+  SaliencePolicyVector,
+} from '../intelligence/salienceCompiler';
+
 export type Vertical =
   | 'resort'
   | 'hotel'
@@ -303,6 +309,9 @@ export interface LayoutRect {
   cellHeight: number;
   priorityScore: number;
   scoreReasons: string[];
+  attributions?: AttributionChip[];
+  portfolioRole?: PortfolioRole;
+  isFeasible?: boolean;
   rank: number;
   matchesSearch: boolean;
 }
@@ -405,6 +414,7 @@ export interface TreemapWorkerRequest {
   participantCount?: number;
   anonymousMaxPriceCap?: number | null;
   hiddenSurpriseItemIds?: string[];
+  saliencePolicy?: SaliencePolicyVector;
   tileWidth?: number;
   tileHeight?: number;
   gutter?: number;

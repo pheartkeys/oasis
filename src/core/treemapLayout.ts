@@ -1,8 +1,20 @@
 import { getAxisValue } from '../data/catalog';
 import {
+  balanceChunkWithMmr,
+  buildColumnarCatalog,
+  evaluateRelationalCascade,
+  type ColumnarCatalog,
+} from '../intelligence/columnarCatalog';
+import {
+  compileSaliencePolicy,
+  type AttributionChip,
+  type PortfolioRole,
+} from '../intelligence/salienceCompiler';
+import {
   computeGroupConsensusWeight,
   deriveMemberScoresFromVotes,
 } from '../multiplayer/consensusLayout';
+import { createDefaultTripDna } from './tripDna';
 import type {
   AxisBreakpoint,
   AxisKey,
@@ -23,8 +35,12 @@ export const DEFAULT_ITEMS_PER_TILE = 15;
 
 interface WeightedItem {
   item: TravelItem;
+  catalogIndex: number;
   priorityScore: number;
   scoreReasons: string[];
+  attributions: AttributionChip[];
+  portfolioRole: PortfolioRole;
+  isFeasible: boolean;
   matchesSearch: boolean;
 }
 
@@ -367,6 +383,7 @@ export function squarifyTile(
  */
 export function buildSpatialTreemapLayout(
   req: TreemapWorkerRequest,
+  cachedColumnar?: ColumnarCatalog | null,
 ): TreemapLayoutResult {
   const tileWidth = req.tileWidth ?? DEFAULT_TILE_WIDTH;
   const tileHeight = req.tileHeight ?? DEFAULT_TILE_HEIGHT;
@@ -377,18 +394,47 @@ export function buildSpatialTreemapLayout(
   const effectiveXAxis: AxisKey =
     req.xAxis === 'price' && req.effectiveCostMode ? 'effectiveCost' : req.xAxis;
 
-  // Evaluate filter matches
-  let matchedCount = 0;
-  const activePool: { item: TravelItem; matchesSearch: boolean }[] = [];
-
   const canvasScope = req.canvasScope ?? 'open_market_plus_member';
   const partnerOverlayActive = Boolean(req.partnerOverlayActive);
   const consensusViewMode = req.consensusViewMode ?? 'group';
   const votesByItem = req.votesByItem ?? {};
   const participantCount = req.participantCount ?? 1;
 
-  for (const item of req.items) {
-    const matches = evaluateItemMatchesFilters(
+  // Speed 2 Columnar SoA Cascade (reusing worker-cached typed arrays when catalog is unchanged)
+  const columnar =
+    cachedColumnar && cachedColumnar.count === req.items.length
+      ? cachedColumnar
+      : buildColumnarCatalog(req.items);
+
+  const policy =
+    req.saliencePolicy ??
+    compileSaliencePolicy({
+      tripDna: createDefaultTripDna(req.constitution.goals, req.constitution.pace / 100),
+      constitution: req.constitution,
+      parsedIntent: req.parsedIntent,
+      effectiveCostMode: req.effectiveCostMode,
+      participantCount,
+    });
+
+  const cascade = evaluateRelationalCascade(columnar, policy, {
+    items: req.items,
+    constitution: req.constitution,
+    parsedIntent: req.parsedIntent,
+    searchMode: req.searchMode,
+    effectiveCostMode: req.effectiveCostMode,
+    consensusViewMode,
+    votesByItem,
+    participantCount,
+  });
+
+  // Evaluate filter matches + Stage 1 bitwise feasibility
+  let matchedCount = 0;
+  const activePool: { item: TravelItem; catalogIndex: number; matchesSearch: boolean; isFeasible: boolean }[] = [];
+
+  for (let i = 0; i < req.items.length; i++) {
+    const item = req.items[i];
+    const evalItem = cascade.evaluations[i];
+    const filterMatch = evaluateItemMatchesFilters(
       item,
       req.parsedIntent,
       req.effectiveCostMode,
@@ -397,14 +443,16 @@ export function buildSpatialTreemapLayout(
       req.anonymousMaxPriceCap,
       req.hiddenSurpriseItemIds,
     );
+    const isFeasible = evalItem ? evalItem.isFeasible : true;
+    const matches = filterMatch && isFeasible;
     if (matches) matchedCount += 1;
 
     if (req.searchMode === 'reflow') {
       if (matches) {
-        activePool.push({ item, matchesSearch: true });
+        activePool.push({ item, catalogIndex: i, matchesSearch: true, isFeasible });
       }
     } else {
-      activePool.push({ item, matchesSearch: matches });
+      activePool.push({ item, catalogIndex: i, matchesSearch: matches, isFeasible });
     }
   }
 
@@ -428,9 +476,9 @@ export function buildSpatialTreemapLayout(
     };
   }
 
-  // Score every active item
-  const weighted: WeightedItem[] = activePool.map(({ item, matchesSearch }) => {
-    const { score, reasons } = computeItemPriority(
+  // Score every active item blending deterministic Phase 1-3E priority with Phase 3F columnar salience & attributions
+  const weighted: WeightedItem[] = activePool.map(({ item, catalogIndex, matchesSearch, isFeasible }) => {
+    const legacy = computeItemPriority(
       item,
       req.constitution,
       req.parsedIntent,
@@ -442,10 +490,25 @@ export function buildSpatialTreemapLayout(
       votesByItem[item.id],
       participantCount,
     );
+    const cEval = cascade.evaluations[catalogIndex];
+    const blendedScore = cEval
+      ? Number(Math.max(0.45, Math.min(5.2, legacy.score * 0.55 + cEval.score * 0.45)).toFixed(4))
+      : legacy.score;
+
+    const attributions = cEval?.attributions ?? [];
+    const reasons =
+      legacy.reasons.length > 0
+        ? legacy.reasons
+        : attributions.map((a) => a.label).slice(0, 3);
+
     return {
       item,
-      priorityScore: score,
+      catalogIndex,
+      priorityScore: blendedScore,
       scoreReasons: reasons,
+      attributions,
+      portfolioRole: 'core_fit',
+      isFeasible,
       matchesSearch,
     };
   });
@@ -523,11 +586,33 @@ export function buildSpatialTreemapLayout(
         if (yv > yRowMax[r]) yRowMax[r] = yv;
       }
 
+      // Stage 4: MMR Portfolio Ratio Balancing within spatial chunk (Core Fit / Pareto Contrast / Opportunity Probe)
+      const mmrBalanced = balanceChunkWithMmr(
+        columnar,
+        tileItems.map((ti) => ({
+          index: ti.catalogIndex,
+          id: ti.item.id,
+          score: ti.priorityScore,
+        })),
+        policy.portfolioQuotas,
+      );
+      const mmrById = new Map(mmrBalanced.map((m) => [m.id, m]));
+      const mmrTileItems: WeightedItem[] = tileItems.map((ti) => {
+        const mmr = mmrById.get(ti.item.id);
+        return mmr
+          ? {
+              ...ti,
+              priorityScore: mmr.adjustedScore,
+              portfolioRole: mmr.portfolioRole,
+            }
+          : ti;
+      });
+
       const originX = c * tileWidth;
       const originY = r * tileHeight;
 
       // Stage 2: Squarified Treemap Tessellation (100% tile coverage, uniform 8px gutter)
-      const rawCells = squarifyTile(tileItems, originX, originY, tileWidth, tileHeight);
+      const rawCells = squarifyTile(mmrTileItems, originX, originY, tileWidth, tileHeight);
       const layoutRects: LayoutRect[] = rawCells.map((cell) => {
         const visualW = Math.max(4, cell.cellWidth - gutter);
         const visualH = Math.max(4, cell.cellHeight - gutter);
@@ -545,6 +630,9 @@ export function buildSpatialTreemapLayout(
           cellHeight: cell.cellHeight,
           priorityScore: cell.item.priorityScore,
           scoreReasons: cell.item.scoreReasons,
+          attributions: cell.item.attributions,
+          portfolioRole: cell.item.portfolioRole,
+          isFeasible: cell.item.isFeasible,
           rank: rankById.get(cell.item.item.id) ?? 999,
           matchesSearch: cell.item.matchesSearch,
         };
