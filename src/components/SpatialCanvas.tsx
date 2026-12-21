@@ -467,6 +467,7 @@ export function SpatialCanvas() {
   }, [clearPendingGlide, clearGuideCallouts, pushNotification]);
 
   useEffect(() => {
+    let resizeRaf: number | null = null;
     const updateSize = () => {
       if (!containerRef.current) return;
       const w = containerRef.current.clientWidth;
@@ -474,9 +475,25 @@ export function SpatialCanvas() {
       setViewport(w, h);
       focalScreenRef.current = { x: w / 2, y: h / 2 };
     };
+    const scheduleUpdate = () => {
+      if (resizeRaf !== null) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null;
+        updateSize();
+      });
+    };
     updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    window.addEventListener('resize', scheduleUpdate);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(scheduleUpdate);
+      ro.observe(containerRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', scheduleUpdate);
+      ro?.disconnect();
+      if (resizeRaf !== null) window.cancelAnimationFrame(resizeRaf);
+    };
   }, [setViewport]);
 
   // Keep camera inside world bounds whenever a Reflow or region scope shrinks the grid

@@ -1,5 +1,7 @@
+import type { UserArchetypeId } from '../types/archetypes';
 import type { TravelItem } from '../types/oasis';
 import type { LodStage } from '../utils/lod';
+import { getArchetypeProfile } from './archetypeRegistry';
 import type { MicroWidgetId, SaliencePolicyVector } from './salienceCompiler';
 
 export interface AllocatedWidget {
@@ -163,7 +165,7 @@ export function allocateCardWidgets(
   lodStage: LodStage,
   item: TravelItem,
   policy: SaliencePolicyVector,
-  options?: { hasActivePoll?: boolean },
+  options?: { hasActivePoll?: boolean; archetypeId?: UserArchetypeId },
 ): WidgetAllocationResult {
   const horizontalChromePx = 20;
   // Reserve space for top badge bar (~36px), title+location (~46px), rating/meta row (~24px), padding (~24px)
@@ -186,6 +188,9 @@ export function allocateCardWidgets(
 
   const allowLod2B = lodStage === 'LOD 2B' || lodStage === 'LOD 3' || lodStage === 'LOD 4';
   const hasActivePoll = Boolean(options?.hasActivePoll);
+  const archetypeBoosts = options?.archetypeId
+    ? getArchetypeProfile(options.archetypeId).knapsackBoosts
+    : undefined;
 
   const scored: AllocatedWidget[] = [];
   for (const spec of WIDGET_SPECS) {
@@ -194,7 +199,9 @@ export function allocateCardWidgets(
     const itemSignal = spec.computeItemSignal(item, hasActivePoll);
     if (itemSignal <= 0) continue;
 
-    const salience = policy.widgetSalience[spec.id] ?? 0.5;
+    const baseSalience = policy.widgetSalience[spec.id] ?? 0.5;
+    const archetypeBoost = archetypeBoosts?.[spec.id] ?? 0;
+    const salience = baseSalience + archetypeBoost;
     if (salience <= 0.1) continue;
 
     const utility = Number((salience * itemSignal).toFixed(4));

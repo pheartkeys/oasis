@@ -168,15 +168,23 @@ class LocalFirstAnalyticsSpine {
   }
 
   private scheduleAsyncFlush(latest: AnalyticsEventRecord): void {
-    // Strictly off Lane 1: queueMicrotask / async IPC flush
+    // Strictly off Lane 1: requestIdleCallback (with setTimeout fallback) so 60-120fps canvas frames never stall
+    const scheduleIdle = (fn: () => void) => {
+      if (typeof window !== 'undefined' && typeof (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback === 'function') {
+        (window as unknown as { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(fn);
+      } else {
+        setTimeout(fn, 0);
+      }
+    };
+
     if (typeof window !== 'undefined' && window.oasisDesktop?.db?.appendTelemetry) {
-      queueMicrotask(() => {
+      scheduleIdle(() => {
         void window.oasisDesktop?.db?.appendTelemetry?.(latest).catch(() => {});
       });
     }
     if (this.flushScheduled || typeof window === 'undefined' || !window.localStorage) return;
     this.flushScheduled = true;
-    queueMicrotask(() => {
+    scheduleIdle(() => {
       this.flushScheduled = false;
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.events.slice(-MAX_RING_EVENTS)));

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { commandBus } from '../core/commandBus';
+import { executeOmniComposerInput, GRID_CONTEXT_ID } from '../intelligence/composerIntentRouter';
 import { makeDmChannelId, useMessengerStore } from '../multiplayer/messengerSync';
+import { postCardCommentBridged } from '../services/cardChatBridge';
 import {
   ingestOmnichannelShare,
   SAMPLE_AI_CHAT_ITINERARY,
@@ -8,6 +10,7 @@ import {
 } from '../services/omnichannelShareService';
 import { useScoutBotStore } from '../services/scoutBotService';
 import { useOasisStore } from '../store/oasisStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 
 export interface DirectorActDefinition {
   actNumber: 1 | 2 | 3 | 4 | 5 | 6;
@@ -98,8 +101,12 @@ export async function executeDirectorAct(actNumber: 1 | 2 | 3 | 4 | 5 | 6): Prom
   oasis.setAnalyticsModalOpen(false);
   oasis.closeCompareOverlay();
   oasis.setFocusedItem(null);
+  useWorkspaceStore.getState().setArchetypeConsoleOpen(false);
 
   if (actNumber === 1) {
+    // Ensure we start on Maui isolated trip grid and showcase omnichannel drop into Omni-Composer
+    const trips = useWorkspaceStore.getState().getTripsForActiveUser();
+    if (trips[0]) useWorkspaceStore.getState().switchTrip(trips[0].tripId);
     oasis.setViewMode('planning');
     oasis.setAdvisorSubView('closing_room');
     oasis.setOfflineMode(false);
@@ -172,6 +179,13 @@ export async function executeDirectorAct(actNumber: 1 | 2 | 3 | 4 | 5 | 6): Prom
     const cur = useOasisStore.getState().items;
     const mvc = cur.find((i) => i.ring === 1) ?? cur[0];
     const bonvoy = cur.find((i) => i.ring === 2 && i.id !== mvc?.id) ?? cur[1];
+    // Run compound Tier X -> Tier Y -> Tier Z Multi-Model DAG delegation via Omni-Composer
+    await executeOmniComposerInput({
+      input:
+        'https://instagram.com/reel/maui-villas and filter Maui villas under $2500 and audit hidden resort fees and compare winner and post to #trip-general',
+      targetChannelId: GRID_CONTEXT_ID,
+    });
+    messenger.setDrawerOpen(false);
     if (mvc && bonvoy) {
       oasis.openCompareOverlay([mvc.id, bonvoy.id]);
     }
@@ -190,10 +204,17 @@ export async function executeDirectorAct(actNumber: 1 | 2 | 3 | 4 | 5 | 6): Prom
       text: 'Need to stay under $240/nt privately please',
     });
 
-    // Pin synchronized LAX / ORD / JFK flight anchor into TripDock
+    // Bridge a card comment straight into #trip-general + pin synchronized flight anchor
     const cur = useOasisStore.getState().items;
     const anchorItem = cur.find((i) => i.ring === 1) ?? cur[0];
     if (anchorItem) {
+      postCardCommentBridged({
+        itemId: anchorItem.id,
+        text: 'Confirmed 2BR Lock-Off Sun–Thu points split aligns with LAX, ORD & JFK arrival window!',
+        authorKind: 'bot',
+        authorId: 'bot-oasis',
+        authorName: '@oasis',
+      });
       oasis.pinToTrip({
         itemId: anchorItem.id,
         title: `${anchorItem.title} (LAX/ORD/JFK <=75m Sync)`,

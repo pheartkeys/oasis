@@ -3,6 +3,7 @@ import { A11yMirror } from './components/A11yMirror';
 import { AdvisorLedgerModal } from './components/AdvisorLedgerModal';
 import { AdvisorWorkspaceDrawer } from './components/AdvisorWorkspaceDrawer';
 import { AnalyticsInspectorModal } from './components/AnalyticsInspectorModal';
+import { ArchetypeConsoleDrawer } from './components/archetypes/ArchetypeConsoleDrawer';
 import { ConciergeCommsDrawer } from './components/ConciergeCommsDrawer';
 import { DirectorHudBar } from './components/DirectorHudBar';
 import { EliminationToast } from './components/EliminationToast';
@@ -17,12 +18,14 @@ import { SpatialHud } from './components/SpatialHud';
 import { Tier3ApprovalModal } from './components/Tier3ApprovalModal';
 import { TripDock } from './components/TripDock';
 import { installMcpBridge } from './core/mcpBridge';
+import { useSpatialShortcuts } from './hooks/useSpatialShortcuts';
 import { useTreemapWorker } from './hooks/useTreemapWorker';
 import { useMultiplayerStore } from './store/multiplayerStore';
 import { useOasisStore } from './store/oasisStore';
 
 export function App() {
   useTreemapWorker();
+  useSpatialShortcuts();
   const hydrateCanonicalState = useOasisStore((s) => s.hydrateCanonicalState);
   const initRoomSync = useMultiplayerStore((s) => s.initRoomSync);
   const mediatorOpen = useMultiplayerStore((s) => s.mediatorOpen);
@@ -70,6 +73,7 @@ export function App() {
       <AdvisorWorkspaceDrawer />
       <AdvisorLedgerModal />
       <AnalyticsInspectorModal />
+      <ArchetypeConsoleDrawer />
       <EliminationToast />
       <ScoutBotPipMonitor />
       <ShareDropOverlay />
